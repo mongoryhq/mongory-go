@@ -632,10 +632,17 @@ func isListOperator(key string) bool {
 
 func convertAny(v any, listCtx bool, depth int, opts normOpts, seen map[cycleKey]bool) (any, error) {
 	if opts.conv != nil && v != nil {
-		if entry, ok := opts.conv.lookupConcrete(reflect.TypeOf(v)); ok && reflect.TypeOf(v).Kind() != reflect.Pointer {
-			noConv := opts
-			noConv.conv = nil
-			return convertAny(entry.convertAny(v), listCtx, depth, noConv, seen)
+		if t := reflect.TypeOf(v); t.Kind() != reflect.Pointer {
+			if entry, ok := opts.conv.lookupConcrete(t); ok {
+				noConv := opts
+				noConv.conv = nil
+				return convertAny(entry.convertAny(v), listCtx, depth, noConv, seen)
+			}
+			if entry, ok := opts.conv.lookupIface(t); ok {
+				noConv := opts
+				noConv.conv = nil
+				return convertAny(entry.convertAny(v), listCtx, depth, noConv, seen)
+			}
 		}
 	}
 	if norm, ok := normalizeFast(v); ok {

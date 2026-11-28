@@ -301,4 +301,27 @@ func TestEdgeConverterMapStructAndExtHooks(t *testing.T) {
 	if mNonStrRx.Match(&rec) || mNonStrRx.Match(rec) {
 		t.Fatalf("expected non-string I64 regex to fail")
 	}
+
+	// Regression: interface converter (e.g. fmt.Stringer) must apply symmetrically to
+	// normalizeFast types like time.Time on both condition and record sides (including large $in).
+	stringerConv := mongory.WithConverter(func(s fmt.Stringer) any { return s.String() })
+	bigTimeIn := make([]any, 0, 20)
+	for i := range 18 {
+		bigTimeIn = append(bigTimeIn, fmt.Sprintf("other_%d", i))
+	}
+	bigTimeIn = append(bigTimeIn, now)
+
+	mSym, err := mongory.Compile(mongory.M{
+		"TimeVal": mongory.M{"$eq": now, "$in": bigTimeIn},
+	}, stringerConv)
+	if err != nil {
+		t.Fatalf("compile symmetric interface converter matcher: %v", err)
+	}
+	if !mSym.Match(rec) || !mSym.Match(mongory.M{"TimeVal": now}) {
+		t.Fatalf("expected symmetric fmt.Stringer converter to match time.Time on struct and map")
+	}
+	otherTime := now.Add(time.Hour)
+	if mSym.Match(richStruct{TimeVal: otherTime}) || mSym.Match(mongory.M{"TimeVal": otherTime}) {
+		t.Fatalf("expected symmetric fmt.Stringer converter to reject different time.Time")
+	}
 }
