@@ -113,10 +113,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: Enforce minimum statement coverage (92%)
+      - name: Enforce minimum statement coverage (92%) and export LCOV
         shell: bash
         run: |
           go test -coverpkg=github.com/mongoryhq/mongory-go,github.com/mongoryhq/mongory-go/internal/engine -coverprofile=coverage.out . ./internal/engine
@@ -124,7 +126,44 @@ jobs:
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
           echo "Total coverage: ${total}%"
           awk -v cov="$total" -v min=92.0 'BEGIN { if (cov + 0 < min) { printf "coverage %.1f%% < %.1f%%\n", cov, min > "/dev/stderr"; exit 1 } }'
+          python3 - <<'PY'
+          from collections import defaultdict
+          prefix = "github.com/mongoryhq/mongory-go/"
+          files = defaultdict(lambda: defaultdict(int))
+          with open("coverage.out") as f:
+              next(f)
+              for line in f:
+                  loc, _stmts, cnt = line.strip().split()
+                  cnt = int(cnt)
+                  fn, rng = loc.split(":", 1)
+                  fn = fn.removeprefix(prefix)
+                  start, end = rng.split(",")
+                  s_ln, e_ln = int(start.split(".")[0]), int(end.split(".")[0])
+                  for ln in range(s_ln, e_ln + 1):
+                      files[fn][ln] = max(files[fn][ln], cnt)
+          with open("lcov.info", "w") as out:
+              for fn in sorted(files):
+                  out.write(f"SF:{fn}\n")
+                  for ln in sorted(files[fn]):
+                      out.write(f"DA:{ln},{files[fn][ln]}\n")
+                  out.write("end_of_record\n")
+          PY
           rm -f coverage.out
+      - name: Enforce coverage on new code (>= 92%)
+        shell: bash
+        run: |
+          python3 -m pip install --break-system-packages diff-cover
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+            diff-cover lcov.info --compare-branch="$BASE" --fail-under=92
+          else
+            echo "Skipping diff-cover: base ref '$BASE' not available."
+          fi
+          rm -f lcov.info
 
   fuzz:
     name: Fuzz Smoke
