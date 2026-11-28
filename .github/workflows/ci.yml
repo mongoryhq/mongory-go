@@ -116,14 +116,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: Enforce minimum statement coverage (85%)
+      - name: Enforce minimum statement coverage (92%)
         shell: bash
         run: |
-          go test -coverpkg=github.com/mongoryhq/mongory-go,github.com/mongoryhq/mongory-go/internal/engine -coverprofile=coverage.out .
+          go test -coverpkg=github.com/mongoryhq/mongory-go,github.com/mongoryhq/mongory-go/internal/engine -coverprofile=coverage.out . ./internal/engine
           go tool cover -func=coverage.out
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
           echo "Total coverage: ${total}%"
-          awk -v cov="$total" -v min=85.0 'BEGIN { if (cov + 0 < min) { printf "coverage %.1f%% < %.1f%%\n", cov, min > "/dev/stderr"; exit 1 } }'
+          awk -v cov="$total" -v min=92.0 'BEGIN { if (cov + 0 < min) { printf "coverage %.1f%% < %.1f%%\n", cov, min > "/dev/stderr"; exit 1 } }'
           rm -f coverage.out
 
   fuzz:
