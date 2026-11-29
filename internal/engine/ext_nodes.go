@@ -110,6 +110,9 @@ func (m *extFieldMatcher) evalLiteral(val any) bool {
 func (m *extFieldMatcher) match(record any) bool {
 	value, ok := m.extract(record)
 	if !ok {
+		if m.shouldPropagateMissing() {
+			return m.evalLiteral(missing)
+		}
 		return false
 	}
 	return m.evalLiteral(value)
@@ -118,6 +121,9 @@ func (m *extFieldMatcher) match(record any) bool {
 func (m *extFieldMatcher) matchReflect(rv reflect.Value) bool {
 	rv, ok := unwrapReflect(rv)
 	if !ok {
+		if m.shouldPropagateMissing() {
+			return m.evalLiteral(missing)
+		}
 		return false
 	}
 	var slot *fieldSlot
@@ -171,6 +177,9 @@ func (m *extFieldMatcher) matchStructFieldExt(rv reflect.Value, slot *fieldSlot,
 		slot, info = m.resolveExtSlot(rv.Type())
 	}
 	if slot.isScalar {
+		if m.shouldPropagateMissing() {
+			return m.evalLiteral(missing)
+		}
 		return false
 	}
 	if slot.isRegex {
@@ -213,6 +222,9 @@ func (m *extFieldMatcher) resolveExtSlot(t reflect.Type) (*fieldSlot, *structInf
 func (m *extFieldMatcher) traceNode(record any) (bool, TraceNode) {
 	value, ok := m.extractTraceValueWithGetters(record, m.getters)
 	if !ok {
+		if m.shouldPropagateMissing() {
+			return traceWrappedNode(missing, "field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal, false)
+		}
 		return false, TraceNode{
 			Kind:      "field",
 			Status:    TraceFail,

@@ -62,13 +62,14 @@ func limitExceeded(format string, args ...any) error {
 }
 
 type compileCtx struct {
-	maxDepth  int
-	maxNodes  int
-	depth     int
-	nodes     int
-	conv      *converterRegistry
-	getters   *getterRegistry
-	customOps map[string]Operator
+	maxDepth   int
+	maxNodes   int
+	depth      int
+	nodes      int
+	fieldDepth int
+	conv       *converterRegistry
+	getters    *getterRegistry
+	customOps  map[string]Operator
 }
 
 func newCompileCtx(cfg CompileConfig) *compileCtx {
@@ -141,6 +142,67 @@ func (c *compileCtx) leave(prev int) {
 	if c != nil {
 		c.depth = prev
 	}
+}
+
+func (c *compileCtx) inField() bool {
+	return c != nil && c.fieldDepth > 0
+}
+
+func (c *compileCtx) enterField() {
+	if c != nil {
+		c.fieldDepth++
+	}
+}
+
+func (c *compileCtx) leaveField() {
+	if c != nil && c.fieldDepth > 0 {
+		c.fieldDepth--
+	}
+}
+
+func (c *compileCtx) resetField() int {
+	if c == nil {
+		return 0
+	}
+	saved := c.fieldDepth
+	c.fieldDepth = 0
+	return saved
+}
+
+func (c *compileCtx) restoreField(saved int) {
+	if c != nil {
+		c.fieldDepth = saved
+	}
+}
+
+func propagatesMissing(m matcher) bool {
+	switch x := m.(type) {
+	case boolMatcher:
+		return x.op == "Exists" && !x.want
+	case nullMatcher:
+		return true
+	case *fieldMatcher:
+		return x.propagateMissing
+	case *extFieldMatcher:
+		return x.propagateMissing
+	case *literalMatcher:
+		return propagatesMissing(x.dispatched)
+	case *extLiteralMatcher:
+		return propagatesMissing(x.dispatched)
+	case *allOf:
+		for _, c := range *x.children.Load() {
+			if propagatesMissing(c) {
+				return true
+			}
+		}
+	case *anyOf:
+		for _, c := range *x.children.Load() {
+			if propagatesMissing(c) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type priorityListener interface {
@@ -673,12 +735,14 @@ func (m nullMatcher) traceNode(record any) (bool, TraceNode) {
 // hands the value to its literal matcher.
 type fieldMatcher struct {
 	priorityNode
-	field    string
-	fieldVal reflect.Value
-	index    int
-	isIndex  bool
-	literal  matcher
-	slot     atomic.Pointer[fieldSlot]
+	field            string
+	fieldVal         reflect.Value
+	index            int
+	isIndex          bool
+	isNested         bool
+	propagateMissing bool
+	literal          matcher
+	slot             atomic.Pointer[fieldSlot]
 }
 
 type fieldSlot struct {
@@ -696,17 +760,22 @@ func buildField(ctx *compileCtx, field string, condition any) (matcher, error) {
 	if err := ctx.addNode(); err != nil {
 		return nil, err
 	}
+	isNested := ctx.inField()
+	ctx.enterField()
 	literal, err := buildLiteral(ctx, condition)
+	ctx.leaveField()
 	if err != nil {
 		return nil, err
 	}
 	index, isIndex := parseIndexKey(field)
 	fm := &fieldMatcher{
-		field:    field,
-		fieldVal: reflect.ValueOf(field),
-		index:    index,
-		isIndex:  isIndex,
-		literal:  literal,
+		field:            field,
+		fieldVal:         reflect.ValueOf(field),
+		index:            index,
+		isIndex:          isIndex,
+		isNested:         isNested,
+		propagateMissing: propagatesMissing(literal),
+		literal:          literal,
 	}
 	attachChild(literal, fm)
 	var getters *getterRegistry
@@ -778,9 +847,16 @@ func (m *fieldMatcher) extract(record any) (any, bool) {
 	}
 }
 
+func (m *fieldMatcher) shouldPropagateMissing() bool {
+	return m.isNested && m.propagateMissing
+}
+
 func (m *fieldMatcher) match(record any) bool {
 	value, ok := m.extract(record)
 	if !ok {
+		if m.shouldPropagateMissing() {
+			return m.literal.match(missing)
+		}
 		return false
 	}
 	return matchRaw(m.literal, value)
@@ -789,6 +865,9 @@ func (m *fieldMatcher) match(record any) bool {
 func (m *fieldMatcher) matchReflect(rv reflect.Value) bool {
 	rv, ok := unwrapReflect(rv)
 	if !ok {
+		if m.shouldPropagateMissing() {
+			return m.literal.match(missing)
+		}
 		return false
 	}
 	switch rv.Kind() {
@@ -796,6 +875,9 @@ func (m *fieldMatcher) matchReflect(rv reflect.Value) bool {
 		return m.matchStructField(rv)
 	case reflect.Map:
 		if rv.Type().Key().Kind() != reflect.String {
+			if m.shouldPropagateMissing() {
+				return m.literal.match(missing)
+			}
 			return false
 		}
 		elem := rv.MapIndex(m.fieldVal)
@@ -805,6 +887,9 @@ func (m *fieldMatcher) matchReflect(rv reflect.Value) bool {
 		return matchReflectValue(m.literal, elem)
 	case reflect.Array:
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
+			if m.shouldPropagateMissing() {
+				return m.literal.match(missing)
+			}
 			return false
 		}
 		return m.matchSliceIndex(rv)
@@ -820,6 +905,9 @@ func (m *fieldMatcher) matchReflect(rv reflect.Value) bool {
 		}
 		return m.matchSliceIndex(rv)
 	}
+	if m.shouldPropagateMissing() {
+		return m.literal.match(missing)
+	}
 	return false
 }
 
@@ -833,6 +921,9 @@ func elemInterface(v reflect.Value) (any, bool) {
 func (m *fieldMatcher) matchStructField(rv reflect.Value) bool {
 	slot, info := m.resolveStructSlot(rv.Type())
 	if slot.isScalar {
+		if m.shouldPropagateMissing() {
+			return m.literal.match(missing)
+		}
 		return false
 	}
 	if slot.isRegex {
@@ -993,6 +1084,9 @@ func (m *fieldMatcher) extractTraceSliceIndex(rv reflect.Value) any {
 func (m *fieldMatcher) traceNode(record any) (bool, TraceNode) {
 	value, ok := m.extractTraceValueWithGetters(record, nil)
 	if !ok {
+		if m.shouldPropagateMissing() {
+			return traceWrappedNode(missing, "field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal, false)
+		}
 		return false, TraceNode{
 			Kind:      "field",
 			Status:    TraceFail,

@@ -375,3 +375,65 @@ func TestEdgeCompareReflectInFastGuardsAndErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedExistsFalseReflectAndTrace(t *testing.T) {
+	type leaf struct{ C int }
+	type mid struct{ B *leaf }
+	type outer struct {
+		A      *mid
+		T      time.Time
+		Bytes  [4]byte
+		IntMap map[int]string
+		Scalar int
+	}
+
+	m, err := mongory.Compile(mongory.M{"A.B.C": mongory.M{"$exists": false}})
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if !m.Match(outer{}) {
+		t.Fatalf("expected nil pointer parent to match nested $exists:false")
+	}
+	if !m.Match(outer{A: &mid{}}) {
+		t.Fatalf("expected nil leaf parent to match nested $exists:false")
+	}
+	if m.Match(outer{A: &mid{B: &leaf{C: 0}}}) {
+		t.Fatalf("expected present leaf to mismatch nested $exists:false")
+	}
+	if m.Match(nil) {
+		t.Fatalf("expected nil root to mismatch nested $exists:false")
+	}
+
+	for _, cond := range []mongory.M{
+		{"T.x.y": mongory.M{"$exists": false}},
+		{"Bytes.x.y": mongory.M{"$exists": false}},
+		{"IntMap.x.y": mongory.M{"$exists": false}},
+		{"Scalar.x.y": mongory.M{"$exists": false}},
+	} {
+		mc, err := mongory.Compile(cond)
+		if err != nil {
+			t.Fatalf("compile %v: %v", cond, err)
+		}
+		rec := outer{T: time.Now(), Bytes: [4]byte{1, 2, 3, 4}, IntMap: map[int]string{1: "a"}, Scalar: 7}
+		if !mc.Match(rec) {
+			t.Fatalf("expected %v to match non-container intermediate parent", cond)
+		}
+		if matched, _ := mc.TraceTree(rec); !matched {
+			t.Fatalf("expected TraceTree(%v) to match", cond)
+		}
+	}
+
+	mExt, err := mongory.Compile(
+		mongory.M{"A.B.C": mongory.M{"$exists": false}},
+		mongory.WithField("A", func(o outer) any { return o.A }),
+	)
+	if err != nil {
+		t.Fatalf("compile ext: %v", err)
+	}
+	if matched, _ := mExt.TraceTree(outer{}); !mExt.Match(outer{}) || !matched {
+		t.Fatalf("expected extFieldMatcher nested $exists:false to match on nil parent")
+	}
+	if !mExt.Match(mongory.M{"A": nil}) {
+		t.Fatalf("expected extFieldMatcher nested $exists:false to match on map nil parent")
+	}
+}

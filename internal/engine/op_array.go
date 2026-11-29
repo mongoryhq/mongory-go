@@ -201,6 +201,8 @@ func buildElementCondition(ctx *compileCtx, operator string, condition any) (mat
 	if err := ctx.addNode(); err != nil {
 		return nil, err
 	}
+	savedField := ctx.resetField()
+	defer ctx.restoreField(savedField)
 	return buildHashCondition(ctx, c)
 }
 
