@@ -436,4 +436,41 @@ func TestNestedExistsFalseReflectAndTrace(t *testing.T) {
 	if !mExt.Match(mongory.M{"A": nil}) {
 		t.Fatalf("expected extFieldMatcher nested $exists:false to match on map nil parent")
 	}
+
+	mExtScalar, err := mongory.Compile(
+		mongory.M{"T.x.y": mongory.M{"$exists": false}},
+		mongory.WithField("A", func(o outer) any { return o.A }),
+	)
+	if err != nil {
+		t.Fatalf("compile ext scalar: %v", err)
+	}
+	if !mExtScalar.Match(outer{T: time.Now()}) {
+		t.Fatalf("expected extFieldMatcher nested $exists:false to match on scalar struct parent")
+	}
+
+	mAll, err := mongory.Compile(mongory.M{
+		"A.B.C": mongory.M{"$exists": false},
+		"A.B.D": mongory.M{"$exists": false},
+	})
+	if err != nil {
+		t.Fatalf("compile all: %v", err)
+	}
+	if !mAll.Match(outer{}) || mAll.Match(outer{A: &mid{B: &leaf{C: 1}}}) {
+		t.Fatalf("unexpected match result for nested sibling $exists:false")
+	}
+
+	mAny, err := mongory.Compile(mongory.M{
+		"A": mongory.M{
+			"$or": mongory.A{
+				mongory.M{"B.C": mongory.M{"$exists": false}},
+				mongory.M{"B.D": 1},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("compile any: %v", err)
+	}
+	if !mAny.Match(outer{}) {
+		t.Fatalf("expected nested $or with $exists:false to match on nil parent")
+	}
 }
