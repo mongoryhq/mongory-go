@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -15,12 +16,13 @@ func init() {
 }
 
 // inMatcher matches a value equal to any listed item; an array value matches
-// when it shares at least one element with the list. $nin negates it, so a
-// missing field matches $nin but never $in.
+// when it shares at least one element with the list. A null item also matches
+// a missing field, as in MongoDB. $nin negates it.
 type inMatcher struct {
-	items  []any
-	set    *inLookup // populated when len(items) >= inSetThreshold
-	negate bool
+	items   []any
+	set     *inLookup // populated when len(items) >= inSetThreshold
+	negate  bool
+	hasNull bool
 }
 
 func buildIn(ctx *compileCtx, operator string, condition any, negate bool) (matcher, error) {
@@ -35,7 +37,7 @@ func buildIn(ctx *compileCtx, operator string, condition any, negate bool) (matc
 	if len(items) >= inSetThreshold {
 		set = buildInLookup(items)
 	}
-	m := inMatcher{items: items, set: set, negate: negate}
+	m := inMatcher{items: items, set: set, negate: negate, hasNull: slices.Contains(items, nil)}
 	if conv := ctx.convOrNil(); conv != nil {
 		return inConvMatcher{in: m, conv: conv}, nil
 	}
@@ -71,6 +73,9 @@ func (m inMatcher) matchReflect(rv reflect.Value) bool {
 }
 
 func (m inMatcher) contains(v any) bool {
+	if v == missing {
+		return m.hasNull
+	}
 	if m.set != nil {
 		return m.set.contains(v)
 	}

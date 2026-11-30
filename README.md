@@ -168,7 +168,7 @@ m := mongory.MustCompile(mongory.M{
 - **Conditions & Records**: Accepts `mongory.M`, `map[string]any`, `bson.M`/`bson.D`, structs or struct pointers, slices, or scalars. Dot paths (`"address.city"`), escaped dots (`"a\\.b"`), array indexes (`"tags.0"`, `"tags.-1"`), and MongoDB implicit array matching apply. `ObjectID` (`[N]byte`) and `DateTime` (`Time() time.Time`) work without importing a BSON driver.
 - **Struct field keys**: Resolve tags in priority order (`mongory` > `bson` > `json` > bare tag), falling back to the exact Go field name (no lowercasing). `,inline` struct/map fields are flattened.
 - **Operators (17)**: `$eq $ne $gt $gte $lt $lte $in $nin $exists $present $and $or $not $elemMatch $every $size $regex` (`$options`: `i`, `m`, `s`). Unknown `$` operators fail fast at `Compile` time.
-- **Differences from MongoDB**: `$every` (returns `false` on `[]`) and `$present` are Mongory extensions; `$regex` uses Go RE2 within the cross-engine `i`/`m`/`s` subset. See [`mongory-spec` Differences from MongoDB](https://github.com/mongoryhq/mongory-spec#37-differences-from-mongodb-query-syntax).
+- **Differences from MongoDB**: Mongory is MongoDB-style, not MongoDB-compatible. A nested object condition matches a subset of fields (use `$eq` for an exact document), several comparisons on one array field must hold for the same element, and negative indexes count from the end of an array. `$every`, `$present`, field-level `$and`/`$or`/`$nor`, and `$size` with operators are Mongory extensions. Full list with examples: [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md). `$regex` uses Go RE2 within the cross-engine `i`/`m`/`s` subset.
 
 ```bash
 MONGORY_SPEC_DIR=../mongory-spec go test -v ./...

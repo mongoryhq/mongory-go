@@ -132,7 +132,7 @@ func TestMatcherMatch(t *testing.T) {
 		{"null matches missing", M{"a": nil}, M{}, true},
 		{"null matches explicit nil", M{"a": nil}, M{"a": nil}, true},
 		{"null rejects value", M{"a": nil}, M{"a": 0}, false},
-		{"$eq null rejects missing", M{"a": M{"$eq": nil}}, M{}, false},
+		{"$eq null matches missing", M{"a": M{"$eq": nil}}, M{}, true},
 		{"array index", M{"tags.0": "go"}, M{"tags": A{"go", "c"}}, true},
 		{"negative array index", M{"tags.-1": "c"}, M{"tags": A{"go", "c"}}, true},
 		{"index out of range", M{"tags.5": "c"}, M{"tags": A{"go", "c"}}, false},
@@ -213,7 +213,7 @@ func TestMatcherMatch(t *testing.T) {
 		{"$gt array implicit elemMatch", M{"xs": M{"$gt": 5}}, M{"xs": []int{1, 9}}, true},
 		{"$ne missing", M{"a": M{"$ne": 1}}, M{}, true},
 		{"$in typed slice condition", M{"n": M{"$in": []int{1, 2}}}, M{"n": 2.0}, true},
-		{"$in missing never matches", M{"n": M{"$in": A{nil}}}, M{}, false},
+		{"$in null matches missing", M{"n": M{"$in": A{nil}}}, M{}, true},
 		{"$nin missing matches", M{"n": M{"$nin": A{1}}}, M{}, true},
 		{"$exists false on missing", M{"a": M{"$exists": false}}, M{}, true},
 		{"$present zero is present", M{"a": M{"$present": true}}, M{"a": 0}, true},
@@ -867,7 +867,7 @@ func TestLargeInLookup(t *testing.T) {
 		want bool
 	}{
 		{"nil value matches nil in $in", M{"v": nil}, true},
-		{"missing key never matches nil in $in", M{}, false},
+		{"missing key matches nil in $in", M{}, true},
 		{"nil pointer matches nil in $in", recHolder{V: (*int)(nil)}, true},
 		{"typed nil slice matches nil in $in", recHolder{V: ([]string)(nil)}, true},
 		{"bool true matches", M{"v": true}, true},

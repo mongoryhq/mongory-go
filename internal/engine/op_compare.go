@@ -8,12 +8,25 @@ import (
 
 func init() {
 	register("$eq", func(ctx *compileCtx, c any) (matcher, error) {
+		if c == nil {
+			return buildNull(ctx)
+		}
 		if conv := ctx.convOrNil(); conv != nil {
 			return addNodeMatcher(ctx, eqConvMatcher{condition: c, conv: conv})
 		}
 		return addNodeMatcher(ctx, eqMatcher{condition: c})
 	})
 	register("$ne", func(ctx *compileCtx, c any) (matcher, error) {
+		if c == nil {
+			// Not lifted here (e.g. under $not or $elemMatch): negate the null condition.
+			inner, err := buildNull(ctx)
+			if err != nil {
+				return nil, err
+			}
+			m := &notMatcher{inner: inner}
+			attachChild(inner, m)
+			return m, nil
+		}
 		if conv := ctx.convOrNil(); conv != nil {
 			return addNodeMatcher(ctx, eqConvMatcher{condition: c, conv: conv, negate: true})
 		}

@@ -176,36 +176,6 @@ func (c *compileCtx) restoreField(saved int) {
 	}
 }
 
-func propagatesMissing(m matcher) bool {
-	switch x := m.(type) {
-	case boolMatcher:
-		return x.op == "Exists" && !x.want
-	case nullMatcher:
-		return true
-	case *fieldMatcher:
-		return x.propagateMissing
-	case *extFieldMatcher:
-		return x.propagateMissing
-	case *literalMatcher:
-		return propagatesMissing(x.dispatched)
-	case *extLiteralMatcher:
-		return propagatesMissing(x.dispatched)
-	case *allOf:
-		for _, c := range *x.children.Load() {
-			if propagatesMissing(c) {
-				return true
-			}
-		}
-	case *anyOf:
-		for _, c := range *x.children.Load() {
-			if propagatesMissing(c) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 type priorityListener interface {
 	onPriorityChanged()
 }
@@ -524,7 +494,7 @@ func buildLiteral(ctx *compileCtx, condition any) (matcher, error) {
 			dispatched, err = m, merr
 		}
 	case nil:
-		dispatched, err = addNodeMatcher(ctx, nullMatcher{})
+		dispatched, err = buildNull(ctx)
 	default:
 		if conv != nil {
 			dispatched, err = addNodeMatcher(ctx, eqConvMatcher{condition: c, conv: conv})
@@ -704,7 +674,20 @@ func (m *literalMatcher) traceNode(record any) (bool, TraceNode) {
 	return m.dispatched.traceNode(record)
 }
 
-// nullMatcher implements a literal null condition: missing or explicit nil.
+// buildNull compiles a null condition, converting record values first when
+// converters are registered (e.g. a sql.NullString-like type mapping to nil).
+func buildNull(ctx *compileCtx) (matcher, error) {
+	m, err := addNodeMatcher(ctx, nullMatcher{})
+	if err == nil {
+		if conv := ctx.convOrNil(); conv != nil {
+			return convValueMatcher{conv: conv, inner: m}, nil
+		}
+	}
+	return m, err
+}
+
+// nullMatcher implements a null condition (literal null, $eq: null): missing
+// or explicit nil. Arrays reach it element by element via the implicit $elemMatch.
 type nullMatcher struct{}
 
 func (nullMatcher) match(record any) bool              { return record == nil || record == missing }
@@ -719,14 +702,13 @@ func (m nullMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafN
 // hands the value to its literal matcher.
 type fieldMatcher struct {
 	priorityNode
-	field            string
-	fieldVal         reflect.Value
-	index            int
-	isIndex          bool
-	isNested         bool
-	propagateMissing bool
-	literal          matcher
-	slot             atomic.Pointer[fieldSlot]
+	field    string
+	fieldVal reflect.Value
+	index    int
+	isIndex  bool
+	isNested bool
+	literal  matcher
+	slot     atomic.Pointer[fieldSlot]
 }
 
 type fieldSlot struct {
@@ -740,7 +722,92 @@ type fieldSlot struct {
 	resolvers     []boundFieldResolver
 }
 
+// buildField compiles a field condition. Null negations ($ne: null, $nin with a
+// null item), including ones nested under sub-fields, are lifted out and
+// compiled as the negation of their positive form over the whole field path,
+// so a record with the field missing anywhere along the path never matches
+// them, as in MongoDB. Other negative operators stay in place.
 func buildField(ctx *compileCtx, field string, condition any) (matcher, error) {
+	pos, negs := splitNegations(condition)
+	if len(negs) == 0 {
+		return buildPathField(ctx, field, condition)
+	}
+	isNested := ctx.inField()
+	children := make([]matcher, 0, len(negs)+1)
+	if pos != nil {
+		m, err := buildPathField(ctx, field, pos)
+		if err != nil {
+			return nil, err
+		}
+		children = append(children, m)
+	}
+	for _, neg := range negs {
+		if err := ctx.addNode(); err != nil {
+			return nil, err
+		}
+		inner, err := buildField(ctx, field, neg)
+		if err != nil {
+			return nil, err
+		}
+		m := &notMatcher{inner: inner, documentOnly: !isNested}
+		attachChild(inner, m)
+		children = append(children, m)
+	}
+	if len(children) == 1 {
+		return children[0], nil
+	}
+	if err := ctx.addNode(); err != nil {
+		return nil, err
+	}
+	sortByPriority(children)
+	return newAllOf(children), nil
+}
+
+// splitNegations separates null negations from a field condition. Each one is
+// returned in its positive form ($eq: null, $in), re-rooted at the field; pos
+// is nil when nothing else remains. Sub-field conditions are searched
+// recursively, while operator arguments ($elemMatch, $and, ...) are left as is.
+func splitNegations(condition any) (pos any, negs []any) {
+	c, ok := condition.(map[string]any)
+	if !ok {
+		return condition, nil
+	}
+	rest := make(map[string]any, len(c))
+	for _, key := range sortedKeys(c) {
+		value := c[key]
+		switch {
+		case key == "$ne" && value == nil:
+			negs = append(negs, map[string]any{"$eq": nil})
+		case key == "$nin" && containsNil(value):
+			negs = append(negs, map[string]any{"$in": value})
+		case strings.HasPrefix(key, "$"):
+			rest[key] = value
+		default:
+			subPos, subNegs := splitNegations(value)
+			for _, n := range subNegs {
+				negs = append(negs, map[string]any{key: n})
+			}
+			if subPos != nil {
+				rest[key] = subPos
+			}
+		}
+	}
+	if len(negs) == 0 {
+		return condition, nil
+	}
+	if len(rest) == 0 {
+		return nil, negs
+	}
+	return rest, negs
+}
+
+func containsNil(v any) bool {
+	items, ok := v.([]any)
+	return ok && slices.Contains(items, nil)
+}
+
+// buildPathField compiles a condition without negative operators on one field.
+func buildPathField(ctx *compileCtx, field string, condition any) (matcher, error) {
 	if err := ctx.addNode(); err != nil {
 		return nil, err
 	}
@@ -753,13 +820,12 @@ func buildField(ctx *compileCtx, field string, condition any) (matcher, error) {
 	}
 	index, isIndex := parseIndexKey(field)
 	fm := &fieldMatcher{
-		field:            field,
-		fieldVal:         reflect.ValueOf(field),
-		index:            index,
-		isIndex:          isIndex,
-		isNested:         isNested,
-		propagateMissing: propagatesMissing(literal),
-		literal:          literal,
+		field:    field,
+		fieldVal: reflect.ValueOf(field),
+		index:    index,
+		isIndex:  isIndex,
+		isNested: isNested,
+		literal:  literal,
 	}
 	attachChild(literal, fm)
 	var getters *getterRegistry
@@ -807,6 +873,37 @@ func (m *fieldMatcher) resolveStructSlot(t reflect.Type) (*fieldSlot, *structInf
 	return slot, info
 }
 
+// isFieldContainer reports whether a field lookup on record yields a value or
+// missing, rather than failing because record cannot hold fields.
+func isFieldContainer(record any) bool {
+	switch record.(type) {
+	case map[string]any, []any:
+		return true
+	case nil, missingKey:
+		return false
+	}
+	return isFieldContainerReflect(reflect.ValueOf(record))
+}
+
+func isFieldContainerReflect(rv reflect.Value) bool {
+	rv, ok := unwrapReflect(rv)
+	if !ok {
+		return false
+	}
+	switch rv.Kind() {
+	case reflect.Map:
+		return rv.Type().Key().Kind() == reflect.String
+	case reflect.Slice:
+		return true
+	case reflect.Array:
+		return rv.Type().Elem().Kind() != reflect.Uint8
+	case reflect.Struct:
+		info := getStructInfo(rv.Type())
+		return !info.isTimeValuer && !info.isRegex
+	}
+	return false
+}
+
 func (m *fieldMatcher) extract(record any) (any, bool) {
 	switch r := record.(type) {
 	case map[string]any:
@@ -831,8 +928,10 @@ func (m *fieldMatcher) extract(record any) (any, bool) {
 	}
 }
 
+// shouldPropagateMissing reports whether a nested field whose parent is
+// missing or not a container evaluates its condition against missing.
 func (m *fieldMatcher) shouldPropagateMissing() bool {
-	return m.isNested && m.propagateMissing
+	return m.isNested
 }
 
 func (m *fieldMatcher) match(record any) bool {
@@ -1097,6 +1196,15 @@ func parseIndexKey(key string) (int, bool) {
 // compile-time extensions (without limits) so converters, getters, and custom
 // operators work inside array fields.
 func buildArrayRecord(condition any, ctx *compileCtx) (matcher, error) {
+	// Index-key fields sit inside the enclosing field path, so a missing
+	// element propagates to their sub-fields. Copy: ctx may be shared by
+	// concurrent lazy builds.
+	local := compileCtx{}
+	if ctx != nil {
+		local = *ctx
+	}
+	local.fieldDepth = 1
+	ctx = &local
 	conv := ctx.convOrNil()
 	var children []matcher
 	if _, ok := condition.([]any); ok {

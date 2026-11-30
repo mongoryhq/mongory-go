@@ -230,9 +230,18 @@ func TestLazyArrayRecordResortsCompositeChildren(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wrapped Compile failed: %v", err)
 	}
+	// Negations compile to notMatcher wrapping the field; lastField unwraps it.
 	wRoot := wrappedTree.root.(*allOf)
-	if wRoot.slice()[0].(*fieldMatcher).field != "matrix" {
-		t.Fatalf("expected initial matrix before score, got %s", wRoot.slice()[0].(*fieldMatcher).field)
+	lastField := func() string {
+		s := wRoot.slice()
+		m := s[len(s)-1]
+		if n, ok := m.(*notMatcher); ok {
+			m = n.inner
+		}
+		return m.(*fieldMatcher).field
+	}
+	if got := lastField(); got != "score" {
+		t.Fatalf("expected initial matrix before score, got %s last", got)
 	}
 	done := make(chan struct{}, 4)
 	for range 4 {
@@ -250,7 +259,7 @@ func TestLazyArrayRecordResortsCompositeChildren(t *testing.T) {
 	for range 4 {
 		<-done
 	}
-	if wRoot.slice()[0].(*fieldMatcher).field != "score" {
-		t.Fatalf("expected re-sorted score before matrix, got %s", wRoot.slice()[0].(*fieldMatcher).field)
+	if got := lastField(); got != "matrix" {
+		t.Fatalf("expected re-sorted score before matrix, got %s last", got)
 	}
 }

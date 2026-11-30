@@ -1,6 +1,9 @@
 package engine
 
-import "reflect"
+import (
+	"reflect"
+	"sync/atomic"
+)
 
 func init() {
 	register("$and", func(ctx *compileCtx, c any) (matcher, error) {
@@ -63,9 +66,19 @@ func buildConditionList(ctx *compileCtx, operator string, condition any) ([]matc
 }
 
 // notMatcher negates a literal condition, so it also matches missing fields.
+// documentOnly is set for negated field paths in a document context: a record
+// that cannot hold fields (null, a scalar, a non-document array element) never
+// matches, as MongoDB never evaluates a field path against it.
 type notMatcher struct {
 	priorityNode
-	inner matcher
+	inner        matcher
+	documentOnly bool
+	structKind   atomic.Pointer[structContainer] // last struct type seen by matchReflect
+}
+
+type structContainer struct {
+	typ reflect.Type
+	ok  bool
 }
 
 func buildNot(ctx *compileCtx, condition any) (matcher, error) {
@@ -81,13 +94,44 @@ func buildNot(ctx *compileCtx, condition any) (matcher, error) {
 	return m, nil
 }
 
-func (m *notMatcher) match(record any) bool              { return !m.inner.match(record) }
-func (m *notMatcher) matchReflect(rv reflect.Value) bool { return !m.inner.matchReflect(rv) }
-func (m *notMatcher) priority() int                      { return 2 + m.inner.priority() }
+func (m *notMatcher) match(record any) bool {
+	if m.documentOnly && !isFieldContainer(record) {
+		return false
+	}
+	return !m.inner.match(record)
+}
+
+func (m *notMatcher) matchReflect(rv reflect.Value) bool {
+	if m.documentOnly && !m.isDocumentReflect(rv) {
+		return false
+	}
+	return !m.inner.matchReflect(rv)
+}
+
+// isDocumentReflect caches the struct-type lookup of isFieldContainerReflect,
+// keeping the struct hot path free of the shared struct-info cache.
+func (m *notMatcher) isDocumentReflect(rv reflect.Value) bool {
+	u, ok := unwrapReflect(rv)
+	if !ok || u.Kind() != reflect.Struct {
+		return ok && isFieldContainerReflect(u)
+	}
+	t := u.Type()
+	if c := m.structKind.Load(); c != nil && c.typ == t {
+		return c.ok
+	}
+	isDoc := isFieldContainerReflect(u)
+	m.structKind.Store(&structContainer{typ: t, ok: isDoc})
+	return isDoc
+}
+
+func (m *notMatcher) priority() int { return 2 + m.inner.priority() }
 func (m *notMatcher) meta() nodeMeta {
 	return nodeMeta{kind: "not", label: "Not", operator: "$not", priority: m.priority()}
 }
 func (m *notMatcher) explainChildren() []matcher { return []matcher{m.inner} }
 func (m *notMatcher) traceNode(record any) (bool, TraceNode) {
+	if m.documentOnly && !isFieldContainer(record) {
+		return false, newTraceNode(m.meta(), false, record)
+	}
 	return traceWrappedNode(record, m.meta(), m.inner, true)
 }
