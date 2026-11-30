@@ -1142,6 +1142,7 @@ var elementOperators = map[string]bool{"$gt": true, "$gte": true, "$lt": true, "
 func splitArrayCondition(ctx *compileCtx, condition map[string]any) map[string]any {
 	parsed := map[string]any{}
 	elem := map[string]any{}
+	explicitElemMatch := false
 	for _, key := range sortedKeys(condition) {
 		value := condition[key]
 		_, isIndex := parseIndexKey(key)
@@ -1159,6 +1160,7 @@ func splitArrayCondition(ctx *compileCtx, condition map[string]any) map[string]a
 			parsed[key] = value
 		case key == "$elemMatch":
 			if m, ok := value.(map[string]any); ok {
+				explicitElemMatch = true
 				maps.Copy(elem, m)
 			} else {
 				parsed[key] = value
@@ -1179,7 +1181,8 @@ func splitArrayCondition(ctx *compileCtx, condition map[string]any) map[string]a
 			elem[key] = value
 		}
 	}
-	if len(elem) > 0 {
+	// An explicit $elemMatch still needs an element, even when its condition is empty.
+	if len(elem) > 0 || explicitElemMatch {
 		parsed["$elemMatch"] = elem
 	}
 	return parsed

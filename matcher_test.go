@@ -221,6 +221,8 @@ func TestMatcherMatch(t *testing.T) {
 		{"$not missing field", M{"a": M{"$not": M{"$gt": 1}}}, M{}, true},
 		{"$and of $or", M{"$and": A{M{"$or": A{M{"a": 1}, M{"b": 1}}}, M{"c": 1}}}, M{"b": 1, "c": 1}, true},
 		{"$every typed slice", M{"xs": M{"$every": M{"$gte": 1}}}, M{"xs": []int{1, 2}}, true},
+		{"field-level empty $elemMatch on empty array", M{"xs": M{"$elemMatch": M{}}}, M{"xs": A{}}, false},
+		{"field-level empty $elemMatch on non-empty array", M{"xs": M{"$elemMatch": M{}}}, M{"xs": A{1}}, true},
 		{"$size typed slice", M{"xs": M{"$size": 2}}, M{"xs": []string{"a", "b"}}, true},
 		{"operator in dot path", M{"xs.$size.$gte": 2}, M{"xs": A{1, 2, 3}}, true},
 		{"$regex with $options", M{"s": M{"$regex": "^ab", "$options": "i"}}, M{"s": "ABC"}, true},
