@@ -91,9 +91,7 @@ func (m regexMatcher) priority() int {
 }
 
 func (m regexMatcher) label() string { return "Regex(/" + m.re.String() + "/)" }
-func (m regexMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: "$regex"}
+func (m regexMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: "$regex", priority: m.priority()}
 }
-func (m regexMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", "$regex", m.label())
-}
+func (m regexMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }

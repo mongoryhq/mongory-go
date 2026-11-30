@@ -247,56 +247,74 @@ func writeTreeLine(buf *strings.Builder, prefix string, isLast, isRoot bool, lin
 	return childPrefixFor(prefix, isLast, false)
 }
 
-func traceLeafNode(m matcher, record any, kind, operator, label string) (bool, TraceNode) {
-	matched := matchRaw(m, record)
-	return matched, TraceNode{
-		Kind:      kind,
-		Status:    traceStatus(matched),
-		Label:     label,
-		Priority:  m.priority(),
-		Operator:  operator,
-		ValueText: formatTraceValue(record),
-		Value:     snapshotTraceValue(record),
-		Exists:    boolPtr(recordExists(record)),
-	}
+// nodeMeta is a matcher's static description, the single source for the
+// header fields of both its ExplainNode and its TraceNode.
+type nodeMeta struct {
+	kind     string
+	label    string
+	operator string
+	field    string
+	priority int
 }
 
-func explainBranchNode(kind, operator, field, label string, priority int, children ...matcher) ExplainNode {
-	out := ExplainNode{
-		Kind:     kind,
-		Label:    label,
-		Priority: priority,
-		Operator: operator,
-		Field:    field,
+// explainBranch is implemented by matchers whose explain node has children.
+type explainBranch interface {
+	explainChildren() []matcher
+}
+
+// explainChildrenOf lets wrapper matchers expose their delegate's children.
+func explainChildrenOf(m matcher) []matcher {
+	if b, ok := m.(explainBranch); ok {
+		return b.explainChildren()
 	}
-	if len(children) > 0 {
+	return nil
+}
+
+// arrayRecordFailMeta describes a literal whose array-record matcher could not be built.
+func arrayRecordFailMeta(priority int) nodeMeta {
+	return nodeMeta{kind: "array_record", label: "ArrayRecord", priority: priority}
+}
+
+func explainOf(m matcher) ExplainNode {
+	md := m.meta()
+	out := ExplainNode{Kind: md.kind, Label: md.label, Priority: md.priority, Operator: md.operator, Field: md.field}
+	if children := explainChildrenOf(m); len(children) > 0 {
 		out.Children = make([]ExplainNode, len(children))
 		for i, c := range children {
-			out.Children[i] = c.explainNode()
+			out.Children[i] = explainOf(c)
 		}
 	}
 	return out
 }
 
-func traceGroupNode(record any, kind, operator, op string, priority int, children []matcher, stopOn, invert bool) (bool, TraceNode) {
-	if len(children) == 0 {
-		matched := !stopOn // empty And matches (stopOn=false -> true); empty Or never matches (stopOn=true -> false)
-		if invert {
-			matched = !matched
-		}
-		return matched, TraceNode{
-			Kind:      kind,
-			Status:    traceStatus(matched),
-			Label:     op + " (empty)",
-			Priority:  priority,
-			Operator:  operator,
-			ValueText: formatTraceValue(record),
-			Value:     snapshotTraceValue(record),
-			Exists:    boolPtr(recordExists(record)),
-		}
+// newTraceNode builds a TraceNode from md, recording the evaluated value.
+func newTraceNode(md nodeMeta, matched bool, record any, children ...TraceNode) TraceNode {
+	return TraceNode{
+		Kind:      md.kind,
+		Status:    traceStatus(matched),
+		Label:     md.label,
+		Priority:  md.priority,
+		Operator:  md.operator,
+		Field:     md.field,
+		ValueText: formatTraceValue(record),
+		Value:     snapshotTraceValue(record),
+		Exists:    boolPtr(recordExists(record)),
+		Children:  children,
 	}
-	childNodes := make([]TraceNode, 0, len(children))
+}
+
+func traceLeafNode(m matcher, record any) (bool, TraceNode) {
+	matched := matchRaw(m, record)
+	return matched, newTraceNode(m.meta(), matched, record)
+}
+
+func traceGroupNode(record any, md nodeMeta, children []matcher, stopOn, invert bool) (bool, TraceNode) {
+	// Empty And matches (stopOn=false), empty Or never matches (stopOn=true).
 	matched := !stopOn
+	var childNodes []TraceNode
+	if len(children) > 0 {
+		childNodes = make([]TraceNode, 0, len(children))
+	}
 	for i, c := range children {
 		res, child := c.traceNode(record)
 		childNodes = append(childNodes, child)
@@ -316,36 +334,15 @@ func traceGroupNode(record any, kind, operator, op string, priority int, childre
 	if invert {
 		matched = !matched
 	}
-	return matched, TraceNode{
-		Kind:      kind,
-		Status:    traceStatus(matched),
-		Label:     op,
-		Priority:  priority,
-		Operator:  operator,
-		ValueText: formatTraceValue(record),
-		Value:     snapshotTraceValue(record),
-		Exists:    boolPtr(recordExists(record)),
-		Children:  childNodes,
-	}
+	return matched, newTraceNode(md, matched, record, childNodes...)
 }
 
-func traceWrappedNode(record any, kind, operator, field, label string, priority int, inner matcher, invert bool) (bool, TraceNode) {
+func traceWrappedNode(record any, md nodeMeta, inner matcher, invert bool) (bool, TraceNode) {
 	matched, child := inner.traceNode(record)
 	if invert {
 		matched = !matched
 	}
-	return matched, TraceNode{
-		Kind:      kind,
-		Status:    traceStatus(matched),
-		Label:     label,
-		Priority:  priority,
-		Operator:  operator,
-		Field:     field,
-		ValueText: formatTraceValue(record),
-		Value:     snapshotTraceValue(record),
-		Exists:    boolPtr(recordExists(record)),
-		Children:  []TraceNode{child},
-	}
+	return matched, newTraceNode(md, matched, record, child)
 }
 
 func safeStringer(v any) (string, bool) {

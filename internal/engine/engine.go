@@ -67,7 +67,7 @@ func (t *Tree) ExplainTree() *ExplainNode {
 	if t == nil || t.root == nil {
 		return nil
 	}
-	node := t.root.explainNode()
+	node := explainOf(t.root)
 	return &node
 }
 

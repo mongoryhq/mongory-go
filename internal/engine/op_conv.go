@@ -29,25 +29,10 @@ func (m convValueMatcher) matchReflect(rv reflect.Value) bool {
 	return m.inner.matchReflect(rv)
 }
 
-func (m convValueMatcher) priority() int { return m.inner.priority() }
-func (m convValueMatcher) explainNode() ExplainNode {
-	return m.inner.explainNode()
-}
-func (m convValueMatcher) traceNode(record any) (bool, TraceNode) {
-	matched := matchRaw(m, record)
-	ex := m.inner.explainNode()
-	return matched, TraceNode{
-		Kind:      ex.Kind,
-		Status:    traceStatus(matched),
-		Label:     ex.Label,
-		Priority:  ex.Priority,
-		Operator:  ex.Operator,
-		Field:     ex.Field,
-		ValueText: formatTraceValue(record),
-		Value:     snapshotTraceValue(record),
-		Exists:    boolPtr(recordExists(record)),
-	}
-}
+func (m convValueMatcher) priority() int                          { return m.inner.priority() }
+func (m convValueMatcher) meta() nodeMeta                         { return m.inner.meta() }
+func (m convValueMatcher) explainChildren() []matcher             { return explainChildrenOf(m.inner) }
+func (m convValueMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // eqConvMatcher implements $eq and $ne when converters are registered.
 type eqConvMatcher struct {
@@ -105,12 +90,10 @@ func (m eqConvMatcher) operator() string {
 	}
 	return "$eq"
 }
-func (m eqConvMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: m.operator()}
+func (m eqConvMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: m.operator(), priority: m.priority()}
 }
-func (m eqConvMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", m.operator(), m.label())
-}
+func (m eqConvMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // inConvMatcher implements $in and $nin when converters are registered.
 type inConvMatcher struct {
@@ -220,13 +203,9 @@ func (m inConvMatcher) containsSetReflectConv(rv reflect.Value) bool {
 	return false
 }
 
-func (m inConvMatcher) priority() int { return m.in.priority() }
-func (m inConvMatcher) explainNode() ExplainNode {
-	return m.in.explainNode()
-}
-func (m inConvMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", m.in.operator(), m.in.label())
-}
+func (m inConvMatcher) priority() int                          { return m.in.priority() }
+func (m inConvMatcher) meta() nodeMeta                         { return m.in.meta() }
+func (m inConvMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 func valuesEqualConv(a, b any, conv *converterRegistry) bool {
 	if nb, ok := normalizeFast(b); ok {

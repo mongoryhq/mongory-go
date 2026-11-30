@@ -48,12 +48,10 @@ func (m boolMatcher) match(record any) bool              { return m.test(record,
 func (m boolMatcher) matchReflect(rv reflect.Value) bool { return m.testReflect(rv, m.want) }
 func (boolMatcher) priority() int                        { return 2 }
 func (m boolMatcher) label() string                      { return fmt.Sprintf("%s(%t)", m.op, m.want) }
-func (m boolMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: "$" + strings.ToLower(m.op)}
+func (m boolMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: "$" + strings.ToLower(m.op), priority: m.priority()}
 }
-func (m boolMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", "$"+strings.ToLower(m.op), m.label())
-}
+func (m boolMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // isPresent is false for missing, nil, false, and empty strings, arrays and
 // objects; true for everything else, including 0.

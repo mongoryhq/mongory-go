@@ -80,11 +80,12 @@ func (m *elemMatchMatcher) matchReflect(rv reflect.Value) bool {
 }
 
 func (m *elemMatchMatcher) priority() int { return 8 + 2*m.inner.priority() }
-func (m *elemMatchMatcher) explainNode() ExplainNode {
-	return explainBranchNode("elem_match", "$elemMatch", "", "ElemMatch", m.priority(), m.inner)
+func (m *elemMatchMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "elem_match", label: "ElemMatch", operator: "$elemMatch", priority: m.priority()}
 }
+func (m *elemMatchMatcher) explainChildren() []matcher { return []matcher{m.inner} }
 func (m *elemMatchMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceArrayElementsNode(record, "elem_match", "$elemMatch", "ElemMatch", m.priority(), m.inner, true)
+	return traceArrayElementsNode(record, m.meta(), m.inner, true)
 }
 
 // everyMatcher matches a non-empty array whose elements all satisfy the
@@ -114,11 +115,12 @@ func (m *everyMatcher) matchReflect(rv reflect.Value) bool {
 }
 
 func (m *everyMatcher) priority() int { return 8 + 2*m.inner.priority() }
-func (m *everyMatcher) explainNode() ExplainNode {
-	return explainBranchNode("every", "$every", "", "Every", m.priority(), m.inner)
+func (m *everyMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "every", label: "Every", operator: "$every", priority: m.priority()}
 }
+func (m *everyMatcher) explainChildren() []matcher { return []matcher{m.inner} }
 func (m *everyMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceArrayElementsNode(record, "every", "$every", "Every", m.priority(), m.inner, false)
+	return traceArrayElementsNode(record, m.meta(), m.inner, false)
 }
 
 func extractTraceList(record any) ([]any, bool) {
@@ -139,19 +141,10 @@ func extractTraceList(record any) ([]any, bool) {
 	return out, true
 }
 
-func traceArrayElementsNode(record any, kind, operator, op string, priority int, inner matcher, stopOn bool) (bool, TraceNode) {
+func traceArrayElementsNode(record any, md nodeMeta, inner matcher, stopOn bool) (bool, TraceNode) {
 	arr, ok := extractTraceList(record)
 	if !ok || len(arr) == 0 {
-		return false, TraceNode{
-			Kind:      kind,
-			Status:    TraceFail,
-			Label:     op,
-			Priority:  priority,
-			Operator:  operator,
-			ValueText: formatTraceValue(record),
-			Value:     snapshotTraceValue(record),
-			Exists:    boolPtr(recordExists(record)),
-		}
+		return false, newTraceNode(md, false, record)
 	}
 	children := make([]TraceNode, 0, len(arr))
 	matched := !stopOn
@@ -180,17 +173,7 @@ func traceArrayElementsNode(record any, kind, operator, op string, priority int,
 			break
 		}
 	}
-	return matched, TraceNode{
-		Kind:      kind,
-		Status:    traceStatus(matched),
-		Label:     op,
-		Priority:  priority,
-		Operator:  operator,
-		ValueText: formatTraceValue(record),
-		Value:     snapshotTraceValue(record),
-		Exists:    boolPtr(recordExists(record)),
-		Children:  children,
-	}
+	return matched, newTraceNode(md, matched, record, children...)
 }
 
 func buildElementCondition(ctx *compileCtx, operator string, condition any) (matcher, error) {
@@ -237,22 +220,16 @@ func (m *sizeMatcher) matchReflect(rv reflect.Value) bool {
 }
 
 func (m *sizeMatcher) priority() int { return 1 + m.inner.priority()/2 }
-func (m *sizeMatcher) explainNode() ExplainNode {
-	return explainBranchNode("size", "$size", "", "Size", m.priority(), m.inner)
+func (m *sizeMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "size", label: "Size", operator: "$size", priority: m.priority()}
 }
+func (m *sizeMatcher) explainChildren() []matcher { return []matcher{m.inner} }
 func (m *sizeMatcher) traceNode(record any) (bool, TraceNode) {
+	md := m.meta()
 	arr, ok := extractTraceList(record)
 	if !ok {
-		return false, TraceNode{
-			Kind:      "size",
-			Status:    TraceFail,
-			Label:     "Size",
-			Priority:  m.priority(),
-			Operator:  "$size",
-			ValueText: formatTraceValue(record),
-			Value:     snapshotTraceValue(record),
-			Exists:    boolPtr(recordExists(record)),
-		}
+		return false, newTraceNode(md, false, record)
 	}
-	return traceWrappedNode(int64(len(arr)), "size", "$size", "", fmt.Sprintf("Size(len=%d)", len(arr)), m.priority(), m.inner, false)
+	md.label = fmt.Sprintf("Size(len=%d)", len(arr))
+	return traceWrappedNode(int64(len(arr)), md, m.inner, false)
 }

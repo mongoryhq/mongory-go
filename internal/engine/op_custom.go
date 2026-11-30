@@ -58,20 +58,11 @@ func (m customOpMatcher) label() string {
 	return fmt.Sprintf("%s(%s)", m.name, formatValue(m.arg))
 }
 
-func (m customOpMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "custom", Label: m.label(), Priority: m.priority(), Operator: m.name}
+func (m customOpMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "custom", label: m.label(), operator: m.name, priority: m.priority()}
 }
 
 func (m customOpMatcher) traceNode(record any) (bool, TraceNode) {
 	matched := m.match(record)
-	return matched, TraceNode{
-		Kind:      "custom",
-		Status:    traceStatus(matched),
-		Label:     m.label(),
-		Priority:  m.priority(),
-		Operator:  m.name,
-		ValueText: formatTraceValue(record),
-		Value:     snapshotTraceValue(record),
-		Exists:    boolPtr(recordExists(record)),
-	}
+	return matched, newTraceNode(m.meta(), matched, record)
 }

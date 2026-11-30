@@ -20,7 +20,8 @@ type matcher interface {
 	matchReflect(rv reflect.Value) bool
 	// priority orders sibling matchers so cheaper ones run first.
 	priority() int
-	explainNode() ExplainNode
+	// meta describes the node for explain and trace output.
+	meta() nodeMeta
 	traceNode(record any) (bool, TraceNode)
 }
 
@@ -250,6 +251,16 @@ func (g *compositeGroup) slice() []matcher {
 	return *g.children.Load()
 }
 
+func (g *compositeGroup) explainChildren() []matcher { return g.slice() }
+
+// groupMeta labels an empty group "<label> (empty)".
+func (g *compositeGroup) groupMeta(kind, operator, label string, priority int) nodeMeta {
+	if len(g.slice()) == 0 {
+		label += " (empty)"
+	}
+	return nodeMeta{kind: kind, label: label, operator: operator, priority: priority}
+}
+
 func (g *compositeGroup) onPriorityChanged() {
 	g.resortMu.Lock()
 	cur := *g.children.Load()
@@ -293,16 +304,10 @@ func (m *allOf) matchReflect(rv reflect.Value) bool {
 	return true
 }
 
-func (m *allOf) priority() int { return 1 + sumPriority(*m.children.Load()) }
-func (m *allOf) explainNode() ExplainNode {
-	children := *m.children.Load()
-	if len(children) == 0 {
-		return ExplainNode{Kind: "and", Label: "And (empty)", Priority: m.priority(), Operator: "$and"}
-	}
-	return explainBranchNode("and", "$and", "", "And", m.priority(), children...)
-}
+func (m *allOf) priority() int  { return 1 + sumPriority(*m.children.Load()) }
+func (m *allOf) meta() nodeMeta { return m.groupMeta("and", "$and", "And", m.priority()) }
 func (m *allOf) traceNode(record any) (bool, TraceNode) {
-	return traceGroupNode(record, "and", "$and", "And", m.priority(), *m.children.Load(), false, false)
+	return traceGroupNode(record, m.meta(), m.slice(), false, false)
 }
 
 // anyOf matches when some child matches.
@@ -334,16 +339,10 @@ func (m *anyOf) matchReflect(rv reflect.Value) bool {
 	return false
 }
 
-func (m *anyOf) priority() int { return 1 + sumPriority(*m.children.Load()) }
-func (m *anyOf) explainNode() ExplainNode {
-	children := *m.children.Load()
-	if len(children) == 0 {
-		return ExplainNode{Kind: "or", Label: "Or (empty)", Priority: m.priority(), Operator: "$or"}
-	}
-	return explainBranchNode("or", "$or", "", "Or", m.priority(), children...)
-}
+func (m *anyOf) priority() int  { return 1 + sumPriority(*m.children.Load()) }
+func (m *anyOf) meta() nodeMeta { return m.groupMeta("or", "$or", "Or", m.priority()) }
 func (m *anyOf) traceNode(record any) (bool, TraceNode) {
-	return traceGroupNode(record, "or", "$or", "Or", m.priority(), *m.children.Load(), true, false)
+	return traceGroupNode(record, m.meta(), m.slice(), true, false)
 }
 
 // noneOf matches when no child matches; empty matches anything.
@@ -375,16 +374,10 @@ func (m *noneOf) matchReflect(rv reflect.Value) bool {
 	return true
 }
 
-func (m *noneOf) priority() int { return 2 + sumPriority(*m.children.Load()) }
-func (m *noneOf) explainNode() ExplainNode {
-	children := *m.children.Load()
-	if len(children) == 0 {
-		return ExplainNode{Kind: "nor", Label: "Nor (empty)", Priority: m.priority(), Operator: "$nor"}
-	}
-	return explainBranchNode("nor", "$nor", "", "Nor", m.priority(), children...)
-}
+func (m *noneOf) priority() int  { return 2 + sumPriority(*m.children.Load()) }
+func (m *noneOf) meta() nodeMeta { return m.groupMeta("nor", "$nor", "Nor", m.priority()) }
 func (m *noneOf) traceNode(record any) (bool, TraceNode) {
-	return traceGroupNode(record, "nor", "$nor", "Nor", m.priority(), *m.children.Load(), true, true)
+	return traceGroupNode(record, m.meta(), m.slice(), true, true)
 }
 
 func sumPriority(ms []matcher) int {
@@ -681,9 +674,10 @@ func (m *literalMatcher) matchReflect(rv reflect.Value) bool {
 	return m.dispatched.matchReflect(rv)
 }
 
-func (m *literalMatcher) priority() int { return m.activeMatcher().priority() }
-func (m *literalMatcher) explainNode() ExplainNode {
-	return m.activeMatcher().explainNode()
+func (m *literalMatcher) priority() int  { return m.activeMatcher().priority() }
+func (m *literalMatcher) meta() nodeMeta { return m.activeMatcher().meta() }
+func (m *literalMatcher) explainChildren() []matcher {
+	return explainChildrenOf(m.activeMatcher())
 }
 func isArrayRecordValue(v any) bool {
 	if _, ok := v.([]any); ok {
@@ -703,15 +697,7 @@ func (m *literalMatcher) traceNode(record any) (bool, TraceNode) {
 	if isArrayRecordValue(record) {
 		m.ensureArrayRecord()
 		if m.arrayRecord == nil {
-			return false, TraceNode{
-				Kind:      "array_record",
-				Status:    TraceFail,
-				Label:     "ArrayRecord",
-				Priority:  m.priority(),
-				ValueText: formatTraceValue(record),
-				Value:     snapshotTraceValue(record),
-				Exists:    boolPtr(recordExists(record)),
-			}
+			return false, newTraceNode(arrayRecordFailMeta(m.priority()), false, record)
 		}
 		return m.arrayRecord.traceNode(record)
 	}
@@ -724,12 +710,10 @@ type nullMatcher struct{}
 func (nullMatcher) match(record any) bool              { return record == nil || record == missing }
 func (nullMatcher) matchReflect(rv reflect.Value) bool { _, ok := unwrapReflect(rv); return !ok }
 func (nullMatcher) priority() int                      { return 2 }
-func (nullMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "null", Label: "Eq(nil) | NotExists", Priority: 2}
+func (m nullMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "null", label: "Eq(nil) | NotExists", priority: m.priority()}
 }
-func (m nullMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "null", "", "Eq(nil) | NotExists")
-}
+func (m nullMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // fieldMatcher digs one key out of a map (or one index out of an array) and
 // hands the value to its literal matcher.
@@ -966,9 +950,10 @@ func (m *fieldMatcher) matchSliceIndex(rv reflect.Value) bool {
 }
 
 func (m *fieldMatcher) priority() int { return 1 + m.literal.priority() }
-func (m *fieldMatcher) explainNode() ExplainNode {
-	return explainBranchNode("field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal)
+func (m *fieldMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "field", label: fmt.Sprintf("Field(%q)", m.field), field: m.field, priority: m.priority()}
 }
+func (m *fieldMatcher) explainChildren() []matcher { return []matcher{m.literal} }
 
 func (m *fieldMatcher) extractTraceValueWithGetters(record any, getters *getterRegistry) (any, bool) {
 	if v, ok := m.extract(record); ok {
@@ -1082,23 +1067,20 @@ func (m *fieldMatcher) extractTraceSliceIndex(rv reflect.Value) any {
 }
 
 func (m *fieldMatcher) traceNode(record any) (bool, TraceNode) {
-	value, ok := m.extractTraceValueWithGetters(record, nil)
+	return m.traceField(record, nil)
+}
+
+// traceField traces the literal against the extracted field value; when the
+// value cannot be extracted and missing does not propagate, the field fails.
+func (m *fieldMatcher) traceField(record any, getters *getterRegistry) (bool, TraceNode) {
+	value, ok := m.extractTraceValueWithGetters(record, getters)
 	if !ok {
-		if m.shouldPropagateMissing() {
-			return traceWrappedNode(missing, "field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal, false)
+		if !m.shouldPropagateMissing() {
+			return false, newTraceNode(m.meta(), false, record)
 		}
-		return false, TraceNode{
-			Kind:      "field",
-			Status:    TraceFail,
-			Label:     fmt.Sprintf("Field(%q)", m.field),
-			Priority:  m.priority(),
-			Field:     m.field,
-			ValueText: formatTraceValue(record),
-			Value:     snapshotTraceValue(record),
-			Exists:    boolPtr(recordExists(record)),
-		}
+		value = missing
 	}
-	return traceWrappedNode(value, "field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal, false)
+	return traceWrappedNode(value, m.meta(), m.literal, false)
 }
 
 // parseIndexKey accepts canonical base-10 integers only: "01", "-0" and "+1"

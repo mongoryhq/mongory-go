@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -68,23 +67,16 @@ func (m *extLiteralMatcher) matchReflect(rv reflect.Value) bool {
 	return m.dispatched.matchReflect(rv)
 }
 
-func (m *extLiteralMatcher) priority() int { return m.activeMatcher().priority() }
-func (m *extLiteralMatcher) explainNode() ExplainNode {
-	return m.activeMatcher().explainNode()
+func (m *extLiteralMatcher) priority() int  { return m.activeMatcher().priority() }
+func (m *extLiteralMatcher) meta() nodeMeta { return m.activeMatcher().meta() }
+func (m *extLiteralMatcher) explainChildren() []matcher {
+	return explainChildrenOf(m.activeMatcher())
 }
 func (m *extLiteralMatcher) traceNode(record any) (bool, TraceNode) {
 	if isArrayRecordValue(record) {
 		m.ensureArrayRecord()
 		if m.arrayRecord == nil {
-			return false, TraceNode{
-				Kind:      "array_record",
-				Status:    TraceFail,
-				Label:     "ArrayRecord",
-				Priority:  m.priority(),
-				ValueText: formatTraceValue(record),
-				Value:     snapshotTraceValue(record),
-				Exists:    boolPtr(recordExists(record)),
-			}
+			return false, newTraceNode(arrayRecordFailMeta(m.priority()), false, record)
 		}
 		return m.arrayRecord.traceNode(record)
 	}
@@ -220,23 +212,7 @@ func (m *extFieldMatcher) resolveExtSlot(t reflect.Type) (*fieldSlot, *structInf
 }
 
 func (m *extFieldMatcher) traceNode(record any) (bool, TraceNode) {
-	value, ok := m.extractTraceValueWithGetters(record, m.getters)
-	if !ok {
-		if m.shouldPropagateMissing() {
-			return traceWrappedNode(missing, "field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal, false)
-		}
-		return false, TraceNode{
-			Kind:      "field",
-			Status:    TraceFail,
-			Label:     fmt.Sprintf("Field(%q)", m.field),
-			Priority:  m.priority(),
-			Field:     m.field,
-			ValueText: formatTraceValue(record),
-			Value:     snapshotTraceValue(record),
-			Exists:    boolPtr(recordExists(record)),
-		}
-	}
-	return traceWrappedNode(value, "field", "", m.field, fmt.Sprintf("Field(%q)", m.field), m.priority(), m.literal, false)
+	return m.traceField(record, m.getters)
 }
 
 func matchReflectValueRaw(m matcher, rv reflect.Value, raw bool) bool {

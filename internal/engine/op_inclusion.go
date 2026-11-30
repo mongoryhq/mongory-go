@@ -120,13 +120,11 @@ func (m inMatcher) operator() string {
 	return "$in"
 }
 
-func (m inMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: m.operator()}
+func (m inMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: m.operator(), priority: m.priority()}
 }
 
-func (m inMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", m.operator(), m.label())
-}
+func (m inMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // timeKey represents the UTC instant of a time.Time independent of Location or
 // monotonic clock reading, matching time.Time.Equal.

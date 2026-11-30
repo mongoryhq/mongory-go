@@ -84,9 +84,10 @@ func buildNot(ctx *compileCtx, condition any) (matcher, error) {
 func (m *notMatcher) match(record any) bool              { return !m.inner.match(record) }
 func (m *notMatcher) matchReflect(rv reflect.Value) bool { return !m.inner.matchReflect(rv) }
 func (m *notMatcher) priority() int                      { return 2 + m.inner.priority() }
-func (m *notMatcher) explainNode() ExplainNode {
-	return explainBranchNode("not", "$not", "", "Not", m.priority(), m.inner)
+func (m *notMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "not", label: "Not", operator: "$not", priority: m.priority()}
 }
+func (m *notMatcher) explainChildren() []matcher { return []matcher{m.inner} }
 func (m *notMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceWrappedNode(record, "not", "$not", "", "Not", m.priority(), m.inner, true)
+	return traceWrappedNode(record, m.meta(), m.inner, true)
 }

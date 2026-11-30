@@ -60,12 +60,10 @@ func (m eqMatcher) matchReflect(rv reflect.Value) bool {
 
 func (eqMatcher) priority() int   { return 1 }
 func (m eqMatcher) label() string { return fmt.Sprintf("Eq(%s)", formatValue(m.condition)) }
-func (m eqMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: "$eq"}
+func (m eqMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: "$eq", priority: m.priority()}
 }
-func (m eqMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", "$eq", m.label())
-}
+func (m eqMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // neMatcher is the strict negation of eqMatcher.
 type neMatcher struct {
@@ -76,12 +74,10 @@ func (m neMatcher) match(record any) bool              { return !eqMatcher(m).ma
 func (m neMatcher) matchReflect(rv reflect.Value) bool { return !eqMatcher(m).matchReflect(rv) }
 func (neMatcher) priority() int                        { return 2 }
 func (m neMatcher) label() string                      { return fmt.Sprintf("Ne(%s)", formatValue(m.condition)) }
-func (m neMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: "$ne"}
+func (m neMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: "$ne", priority: m.priority()}
 }
-func (m neMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", "$ne", m.label())
-}
+func (m neMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // orderMatcher implements $gt/$gte/$lt/$lte; incomparable pairs never match.
 type orderMatcher struct {
@@ -114,9 +110,7 @@ func (orderMatcher) priority() int { return 2 }
 func (m orderMatcher) label() string {
 	return fmt.Sprintf("%s(%s)", m.op, formatValue(m.condition))
 }
-func (m orderMatcher) explainNode() ExplainNode {
-	return ExplainNode{Kind: "operator", Label: m.label(), Priority: m.priority(), Operator: "$" + strings.ToLower(m.op)}
+func (m orderMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "operator", label: m.label(), operator: "$" + strings.ToLower(m.op), priority: m.priority()}
 }
-func (m orderMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceLeafNode(m, record, "operator", "$"+strings.ToLower(m.op), m.label())
-}
+func (m orderMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
