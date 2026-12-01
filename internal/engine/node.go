@@ -465,6 +465,12 @@ func containsCustomOp(m matcher) bool {
 				return true
 			}
 		}
+	case *noneOf:
+		for _, c := range *x.children.Load() {
+			if containsCustomOp(c) {
+				return true
+			}
+		}
 	case *notMatcher:
 		return containsCustomOp(x.inner)
 	case *elemMatchMatcher:
@@ -579,6 +585,13 @@ func evalMatcherOnRaw(m matcher, v any) bool {
 			}
 		}
 		return false
+	case *noneOf:
+		for _, c := range *x.children.Load() {
+			if evalMatcherOnRaw(c, v) {
+				return false
+			}
+		}
+		return true
 	case *notMatcher:
 		if x.documentOnly && !x.isDocument(v) {
 			return false

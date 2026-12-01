@@ -113,12 +113,28 @@ func snapshotTraceValueDepth(v any, seen map[cycleKey]bool, depth int) any {
 	case time.Time:
 		return x
 	case []any:
+		if len(x) > 0 {
+			k := cycleKey{kind: reflect.Slice, ptr: reflect.ValueOf(x).Pointer(), n: len(x)}
+			var ok bool
+			if seen, ok = enterTraceCycle(seen, k); !ok {
+				return "[cyclic]"
+			}
+			defer delete(seen, k)
+		}
 		out := make([]any, len(x))
 		for i, item := range x {
 			out[i] = snapshotTraceValueDepth(item, seen, depth+1)
 		}
 		return out
 	case map[string]any:
+		if len(x) > 0 {
+			k := cycleKey{kind: reflect.Map, ptr: reflect.ValueOf(x).Pointer()}
+			var ok bool
+			if seen, ok = enterTraceCycle(seen, k); !ok {
+				return "[cyclic]"
+			}
+			defer delete(seen, k)
+		}
 		out := make(map[string]any, len(x))
 		for k, val := range x {
 			out[k] = snapshotTraceValueDepth(val, seen, depth+1)
@@ -134,11 +150,13 @@ func snapshotTraceValueDepth(v any, seen map[cycleKey]bool, depth int) any {
 		if rv.IsNil() {
 			return nil
 		}
-		nextSeen, cyclic := enterTraceCycle(seen, cycleKey{typ: rv.Type(), ptr: rv.Pointer()})
-		if cyclic {
+		k := cycleKey{kind: reflect.Pointer, typ: rv.Type(), ptr: rv.Pointer()}
+		var ok bool
+		if seen, ok = enterTraceCycle(seen, k); !ok {
 			return "[cyclic]"
 		}
-		return snapshotTraceValueDepth(rv.Elem().Interface(), nextSeen, depth+1)
+		defer delete(seen, k)
+		return snapshotTraceValueDepth(rv.Elem().Interface(), seen, depth+1)
 	}
 	switch rv.Kind() {
 	case reflect.Bool:
@@ -159,15 +177,19 @@ func snapshotTraceValueDepth(v any, seen map[cycleKey]bool, depth int) any {
 		if rv.IsNil() {
 			return nil
 		}
-		nextSeen, cyclic := enterTraceCycle(seen, cycleKey{typ: rv.Type(), ptr: rv.Pointer()})
-		if cyclic {
-			return "[cyclic]"
+		if rv.Len() > 0 {
+			k := cycleKey{kind: reflect.Slice, ptr: rv.Pointer(), n: rv.Len()}
+			var ok bool
+			if seen, ok = enterTraceCycle(seen, k); !ok {
+				return "[cyclic]"
+			}
+			defer delete(seen, k)
 		}
 		out := make([]any, rv.Len())
 		for i := range rv.Len() {
 			elem := rv.Index(i)
 			if elem.CanInterface() {
-				out[i] = snapshotTraceValueDepth(elem.Interface(), nextSeen, depth+1)
+				out[i] = snapshotTraceValueDepth(elem.Interface(), seen, depth+1)
 			}
 		}
 		return out
@@ -187,9 +209,13 @@ func snapshotTraceValueDepth(v any, seen map[cycleKey]bool, depth int) any {
 		if rv.IsNil() {
 			return nil
 		}
-		nextSeen, cyclic := enterTraceCycle(seen, cycleKey{typ: rv.Type(), ptr: rv.Pointer()})
-		if cyclic {
-			return "[cyclic]"
+		if rv.Len() > 0 {
+			k := cycleKey{kind: reflect.Map, ptr: rv.Pointer()}
+			var ok bool
+			if seen, ok = enterTraceCycle(seen, k); !ok {
+				return "[cyclic]"
+			}
+			defer delete(seen, k)
 		}
 		out := make(map[string]any, rv.Len())
 		iter := rv.MapRange()
@@ -197,7 +223,7 @@ func snapshotTraceValueDepth(v any, seen map[cycleKey]bool, depth int) any {
 			k := fmt.Sprint(iter.Key().Interface())
 			val := iter.Value()
 			if val.CanInterface() {
-				out[k] = snapshotTraceValueDepth(val.Interface(), nextSeen, depth+1)
+				out[k] = snapshotTraceValueDepth(val.Interface(), seen, depth+1)
 			}
 		}
 		return out

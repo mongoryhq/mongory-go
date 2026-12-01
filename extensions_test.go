@@ -1075,5 +1075,17 @@ func TestConverterContainersAndExtFields(t *testing.T) {
 				t.Fatalf("Match vs Trace mismatch:\n%s", tr)
 			}
 		}
+
+		// Field-level $nor containing custom op must keep raw typed nil for custom op:
+		mNorRaw := mongory.MustCompile(M{"x": M{"$nor": A{M{"$isTypedNilInt": true}}}}, rawOpts)
+		if mNorRaw.Match(M{"x": nilInt}) {
+			t.Fatal("field-level $nor custom op should receive raw typed nil and reject")
+		}
+		if !mNorRaw.Match(M{"x": &five}) {
+			t.Fatal("field-level $nor custom op should match non-nil pointer")
+		}
+		if ok, tr := mNorRaw.Trace(M{"x": nilInt}); ok || tr == "" {
+			t.Fatalf("Trace mismatch on field-level $nor custom op (ok=%v):\n%s", ok, tr)
+		}
 	})
 }

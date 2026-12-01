@@ -1,7 +1,9 @@
 package mongory_test
 
 import (
+	"encoding/json"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -168,5 +170,44 @@ func TestEdgeCombinatorsAndTypedTrace(t *testing.T) {
 		"tmap": map[string]int{"k": 1},
 	}); !ok {
 		t.Fatalf("expected defined scalars trace match")
+	}
+
+	// Non-cyclic pointer, typed slice, and typed map must snapshot real values (not "[cyclic]"),
+	// while truly cyclic containers must report "[cyclic]" and stay JSON-marshalable.
+	n := 42
+	if ok, tr := mongory.MustCompile(mongory.M{"p": 42, "s": mongory.M{"$size": 2}, "m": mongory.M{"$exists": true}}).TraceTree(
+		mongory.M{"p": &n, "s": []int{1, 2}, "m": map[string]int{"a": 1}},
+	); !ok {
+		t.Fatalf("expected non-cyclic snapshot match")
+	} else {
+		valMap, ok := tr.Value.(map[string]any)
+		if !ok {
+			t.Fatalf("expected snapshot map, got %T (%#v)", tr.Value, tr.Value)
+		}
+		if valMap["p"] != 42 {
+			t.Fatalf("expected pointer snapshot 42, got %#v", valMap["p"])
+		}
+		if !reflect.DeepEqual(valMap["s"], []any{1, 2}) {
+			t.Fatalf("expected slice snapshot [1 2], got %#v", valMap["s"])
+		}
+		if !reflect.DeepEqual(valMap["m"], map[string]any{"a": 1}) {
+			t.Fatalf("expected map snapshot {a:1}, got %#v", valMap["m"])
+		}
+	}
+
+	type cycPtr *cycPtr
+	var cp cycPtr
+	cp = &cp
+	cycSlice := make([]any, 1)
+	cycSlice[0] = cycSlice
+	cycAnyMap := map[string]any{}
+	cycAnyMap["self"] = cycAnyMap
+	_, trCyc := mongory.MustCompile(mongory.M{"$exists": true}).TraceTree(
+		mongory.M{"p": cp, "s": cycSlice, "m": cycAnyMap},
+	)
+	if data, err := json.Marshal(trCyc); err != nil {
+		t.Fatalf("json.Marshal failed on cyclic TraceTree: %v", err)
+	} else if !strings.Contains(string(data), "[cyclic]") {
+		t.Fatalf("expected cyclic TraceTree snapshot to include [cyclic], got %s", data)
 	}
 }
