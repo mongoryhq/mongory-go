@@ -11,10 +11,7 @@ func init() {
 		if c == nil {
 			return buildNull(ctx)
 		}
-		if conv := ctx.convOrNil(); conv != nil {
-			return addNodeMatcher(ctx, eqConvMatcher{condition: c, conv: conv})
-		}
-		return addNodeMatcher(ctx, eqMatcher{condition: c})
+		return addNodeMatcher(ctx, eqMatcher{condition: c, conv: ctx.convOrNil()})
 	})
 	register("$ne", func(ctx *compileCtx, c any) (matcher, error) {
 		if c == nil {
@@ -30,10 +27,7 @@ func init() {
 			attachChild(inner, m)
 			return m, nil
 		}
-		if conv := ctx.convOrNil(); conv != nil {
-			return addNodeMatcher(ctx, eqConvMatcher{condition: c, conv: conv, negate: true})
-		}
-		return addNodeMatcher(ctx, neMatcher{condition: c})
+		return addNodeMatcher(ctx, eqMatcher{condition: c, conv: ctx.convOrNil(), negate: true})
 	})
 	register("$gt", buildOrder("Gt", func(c int) bool { return c > 0 }))
 	register("$gte", buildOrder("Gte", func(c int) bool { return c >= 0 }))
@@ -41,18 +35,21 @@ func init() {
 	register("$lte", buildOrder("Lte", func(c int) bool { return c <= 0 }))
 }
 
-// eqMatcher matches a value equal to the condition, or an array containing it.
+// eqMatcher matches a value equal to the condition (or an array containing it),
+// or its negation when negate is true.
 type eqMatcher struct {
 	condition any
+	conv      *converterRegistry
+	negate    bool
 }
 
-func (m eqMatcher) match(record any) bool {
-	if valuesEqual(record, m.condition) {
+func (m eqMatcher) matchEq(record any) bool {
+	if valuesEqualWith(record, m.condition, m.conv) {
 		return true
 	}
 	if arr, ok := record.([]any); ok {
 		for _, e := range arr {
-			if valuesEqual(e, m.condition) {
+			if valuesEqualWith(e, m.condition, m.conv) {
 				return true
 			}
 		}
@@ -60,13 +57,13 @@ func (m eqMatcher) match(record any) bool {
 	return false
 }
 
-func (m eqMatcher) matchReflect(rv reflect.Value) bool {
-	if valuesEqualReflect(rv, m.condition) {
+func (m eqMatcher) matchEqReflect(rv reflect.Value) bool {
+	if valuesEqualReflectWith(rv, m.condition, m.conv) {
 		return true
 	}
 	if list, ok := unwrapReflect(rv); ok && isReflectList(list) {
 		for i := range list.Len() {
-			if valuesEqualReflect(list.Index(i), m.condition) {
+			if valuesEqualReflectWith(list.Index(i), m.condition, m.conv) {
 				return true
 			}
 		}
@@ -74,26 +71,31 @@ func (m eqMatcher) matchReflect(rv reflect.Value) bool {
 	return false
 }
 
-func (eqMatcher) priority() int   { return 1 }
-func (m eqMatcher) label() string { return fmt.Sprintf("Eq(%s)", formatValue(m.condition)) }
+func (m eqMatcher) match(record any) bool              { return m.matchEq(record) != m.negate }
+func (m eqMatcher) matchReflect(rv reflect.Value) bool { return m.matchEqReflect(rv) != m.negate }
+func (m eqMatcher) priority() int {
+	if m.negate {
+		return 2
+	}
+	return 1
+}
+func (m eqMatcher) label() string {
+	op := "Eq"
+	if m.negate {
+		op = "Ne"
+	}
+	return fmt.Sprintf("%s(%s)", op, formatValue(m.condition))
+}
+func (m eqMatcher) operator() string {
+	if m.negate {
+		return "$ne"
+	}
+	return "$eq"
+}
 func (m eqMatcher) meta() nodeMeta {
-	return nodeMeta{kind: "operator", label: m.label(), operator: "$eq", priority: m.priority()}
+	return nodeMeta{kind: "operator", label: m.label(), operator: m.operator(), priority: m.priority()}
 }
 func (m eqMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
-
-// neMatcher is the strict negation of eqMatcher.
-type neMatcher struct {
-	condition any
-}
-
-func (m neMatcher) match(record any) bool              { return !eqMatcher(m).match(record) }
-func (m neMatcher) matchReflect(rv reflect.Value) bool { return !eqMatcher(m).matchReflect(rv) }
-func (neMatcher) priority() int                        { return 2 }
-func (m neMatcher) label() string                      { return fmt.Sprintf("Ne(%s)", formatValue(m.condition)) }
-func (m neMatcher) meta() nodeMeta {
-	return nodeMeta{kind: "operator", label: m.label(), operator: "$ne", priority: m.priority()}
-}
-func (m neMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
 // orderMatcher implements $gt/$gte/$lt/$lte; incomparable pairs never match.
 type orderMatcher struct {

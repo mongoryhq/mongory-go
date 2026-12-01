@@ -503,11 +503,7 @@ func buildLiteral(ctx *compileCtx, condition any) (matcher, error) {
 	case nil:
 		dispatched, err = buildNull(ctx)
 	default:
-		if conv != nil {
-			dispatched, err = addNodeMatcher(ctx, eqConvMatcher{condition: c, conv: conv})
-		} else {
-			dispatched, err = addNodeMatcher(ctx, eqMatcher{condition: c})
-		}
+		dispatched, err = addNodeMatcher(ctx, eqMatcher{condition: c, conv: conv})
 	}
 	if err != nil {
 		return nil, err
@@ -694,22 +690,37 @@ func (m *literalMatcher) traceNode(record any) (bool, TraceNode) {
 // buildNull compiles a null condition, converting record values first when
 // converters are registered (e.g. a sql.NullString-like type mapping to nil).
 func buildNull(ctx *compileCtx) (matcher, error) {
-	if conv := ctx.convOrNil(); conv != nil {
-		return addNodeMatcher(ctx, nullConvMatcher{conv: conv})
-	}
-	return addNodeMatcher(ctx, nullMatcher{})
+	return addNodeMatcher(ctx, nullMatcher{conv: ctx.convOrNil()})
 }
 
 // nullMatcher implements a null condition (literal null, $eq: null): missing,
 // explicit nil, or an array containing a nil element.
-type nullMatcher struct{}
+type nullMatcher struct {
+	conv *converterRegistry
+}
 
-func (nullMatcher) match(record any) bool {
+func (m nullMatcher) match(record any) bool {
 	if record == nil || record == missing {
 		return true
 	}
+	if m.conv != nil {
+		if converted, ok := m.conv.applyNormalized(record); ok {
+			return (nullMatcher{}).match(converted)
+		}
+	}
 	if arr, ok := record.([]any); ok {
 		for _, e := range arr {
+			if e == nil {
+				return true
+			}
+			if m.conv != nil {
+				if ce, ok := m.conv.applyNormalized(e); ok {
+					if ce == nil {
+						return true
+					}
+					continue
+				}
+			}
 			if nv, ok := normalizeFast(e); ok {
 				if nv == nil {
 					return true
@@ -724,15 +735,26 @@ func (nullMatcher) match(record any) bool {
 	return false
 }
 
-func (nullMatcher) matchReflect(rv reflect.Value) bool {
+func (m nullMatcher) matchReflect(rv reflect.Value) bool {
 	u, ok := unwrapReflect(rv)
 	if !ok {
 		return true
 	}
+	if m.conv != nil {
+		if converted, ok := m.conv.applyReflectNormalized(rv); ok {
+			return (nullMatcher{}).match(converted)
+		}
+	}
 	if isReflectList(u) {
 		for i := range u.Len() {
-			if _, eok := unwrapReflect(u.Index(i)); !eok {
+			elem := u.Index(i)
+			if _, eok := unwrapReflect(elem); !eok {
 				return true
+			}
+			if m.conv != nil {
+				if ce, ok := m.conv.applyReflectNormalized(elem); ok && ce == nil {
+					return true
+				}
 			}
 		}
 	}
@@ -1258,11 +1280,7 @@ func buildArrayRecord(condition any, ctx *compileCtx) (matcher, error) {
 	conv := ctx.convOrNil()
 	var children []matcher
 	if _, ok := condition.([]any); ok {
-		if conv != nil {
-			children = append(children, eqConvMatcher{condition: condition, conv: conv})
-		} else {
-			children = append(children, eqMatcher{condition: condition})
-		}
+		children = append(children, eqMatcher{condition: condition, conv: conv})
 	}
 	var (
 		child matcher

@@ -21,6 +21,7 @@ func init() {
 type inMatcher struct {
 	items   []any
 	set     *inLookup // populated when len(items) >= inSetThreshold
+	conv    *converterRegistry
 	negate  bool
 	hasNull bool
 }
@@ -37,11 +38,13 @@ func buildIn(ctx *compileCtx, operator string, condition any, negate bool) (matc
 	if len(items) >= inSetThreshold {
 		set = buildInLookup(items)
 	}
-	m := inMatcher{items: items, set: set, negate: negate, hasNull: slices.Contains(items, nil)}
-	if conv := ctx.convOrNil(); conv != nil {
-		return inConvMatcher{in: m, conv: conv}, nil
-	}
-	return m, nil
+	return inMatcher{
+		items:   items,
+		set:     set,
+		conv:    ctx.convOrNil(),
+		negate:  negate,
+		hasNull: slices.Contains(items, nil),
+	}, nil
 }
 
 func (m inMatcher) match(record any) bool {
@@ -76,11 +79,20 @@ func (m inMatcher) contains(v any) bool {
 	if v == missing {
 		return m.hasNull
 	}
+	if m.conv != nil {
+		if converted, ok := m.conv.applyNormalized(v); ok {
+			return m.containsWith(converted, nil)
+		}
+	}
+	return m.containsWith(v, m.conv)
+}
+
+func (m inMatcher) containsWith(v any, conv *converterRegistry) bool {
 	if m.set != nil {
-		return m.set.contains(v)
+		return m.set.containsWith(v, conv)
 	}
 	for _, item := range m.items {
-		if valuesEqual(v, item) {
+		if valuesEqualWith(v, item, conv) {
 			return true
 		}
 	}
@@ -88,11 +100,16 @@ func (m inMatcher) contains(v any) bool {
 }
 
 func (m inMatcher) containsReflect(rv reflect.Value) bool {
+	if m.conv != nil {
+		if converted, ok := m.conv.applyReflectNormalized(rv); ok {
+			return m.containsWith(converted, nil)
+		}
+	}
 	if m.set != nil {
-		return m.set.containsReflect(rv)
+		return m.set.containsReflectWith(rv, m.conv)
 	}
 	for _, item := range m.items {
-		if valuesEqualReflect(rv, item) {
+		if valuesEqualReflectWith(rv, item, m.conv) {
 			return true
 		}
 	}
@@ -271,39 +288,37 @@ func (s *inLookup) hasTime(t time.Time) bool {
 	return ok
 }
 
-func (s *inLookup) contains(v any) bool {
+func (s *inLookup) containsWith(v any, conv *converterRegistry) bool {
 	if norm, ok := normalizeFast(v); ok {
-		v = norm
-	} else {
-		return s.containsReflect(reflect.ValueOf(v))
-	}
-	switch x := v.(type) {
-	case missingKey:
-		return false
-	case nil:
-		return s.hasNil
-	case bool:
-		return s.hasBool(x)
-	case string:
-		return s.hasString(x)
-	case int64:
-		return s.hasInt(x)
-	case float64:
-		return s.hasFloat(x)
-	case time.Time:
-		return s.hasTime(x)
-	default:
-		for _, item := range s.fallback {
-			if valuesEqual(v, item) {
-				return true
+		switch x := norm.(type) {
+		case missingKey:
+			return false
+		case nil:
+			return s.hasNil
+		case bool:
+			return s.hasBool(x)
+		case string:
+			return s.hasString(x)
+		case int64:
+			return s.hasInt(x)
+		case float64:
+			return s.hasFloat(x)
+		case time.Time:
+			return s.hasTime(x)
+		default:
+			for _, item := range s.fallback {
+				if valuesEqualWith(norm, item, conv) {
+					return true
+				}
 			}
+			return false
 		}
-		return false
 	}
+	return s.containsReflectWith(reflect.ValueOf(v), conv)
 }
 
-func (s *inLookup) containsReflect(rv reflect.Value) bool {
-	rv, ok := unwrapReflect(rv)
+func (s *inLookup) containsReflectWith(origRV reflect.Value, conv *converterRegistry) bool {
+	rv, ok := unwrapReflect(origRV)
 	if !ok {
 		return s.hasNil
 	}
@@ -345,7 +360,7 @@ func (s *inLookup) containsReflect(rv reflect.Value) bool {
 		}
 	}
 	for _, item := range s.fallback {
-		if valuesEqualReflect(rv, item) {
+		if valuesEqualReflectWith(origRV, item, conv) {
 			return true
 		}
 	}

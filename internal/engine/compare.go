@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"math"
 	"reflect"
 	"strings"
@@ -10,14 +11,23 @@ import (
 // valuesEqual is deep equality with int/float widening; map equality ignores
 // key order, slice equality is order sensitive. A missing field equals nothing.
 func valuesEqual(a, b any) bool {
+	return valuesEqualWith(a, b, nil)
+}
+
+func valuesEqualWith(a, b any, conv *converterRegistry) bool {
 	if nb, ok := normalizeFast(b); ok {
 		b = nb
 	} else {
 		b = normalizeReflect(reflect.ValueOf(b))
 	}
+	if conv != nil {
+		if converted, ok := conv.applyNormalized(a); ok {
+			return valuesEqual(converted, b)
+		}
+	}
 	na, ok := normalizeFast(a)
 	if !ok {
-		return valuesEqualReflect(reflect.ValueOf(a), b)
+		return valuesEqualReflectWith(reflect.ValueOf(a), b, conv)
 	}
 	a = na
 	switch x := a.(type) {
@@ -45,7 +55,7 @@ func valuesEqual(a, b any) bool {
 		}
 		for k, xv := range x {
 			yv, ok := y[k]
-			if !ok || !valuesEqual(xv, yv) {
+			if !ok || !valuesEqualWith(xv, yv, conv) {
 				return false
 			}
 		}
@@ -56,7 +66,7 @@ func valuesEqual(a, b any) bool {
 			return false
 		}
 		for i := range x {
-			if !valuesEqual(x[i], y[i]) {
+			if !valuesEqualWith(x[i], y[i], conv) {
 				return false
 			}
 		}
@@ -88,6 +98,15 @@ func floatEqualsAny(x float64, b any) bool {
 // valuesEqualReflect compares an unnormalized reflect.Value against an already
 // normalized canonical value b without allocating intermediate maps or []any.
 func valuesEqualReflect(rv reflect.Value, b any) bool {
+	return valuesEqualReflectWith(rv, b, nil)
+}
+
+func valuesEqualReflectWith(rv reflect.Value, b any, conv *converterRegistry) bool {
+	if conv != nil {
+		if converted, ok := conv.applyReflectNormalized(rv); ok {
+			return valuesEqual(converted, b)
+		}
+	}
 	rv, ok := unwrapReflect(rv)
 	if !ok {
 		return b == nil
@@ -119,13 +138,13 @@ func valuesEqualReflect(rv reflect.Value, b any) bool {
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			return reflect.DeepEqual(rv.Interface(), b)
 		}
-		return sliceEqualsReflect(rv, b)
+		return sliceEqualsReflectWith(rv, b, conv)
 	case reflect.Slice:
 		if isKeyValueStruct(rv.Type().Elem()) {
 			y, ok := b.(map[string]any)
-			return ok && valuesEqual(orderedDocToMap(rv), y)
+			return ok && valuesEqualWith(orderedDocToMap(rv), y, conv)
 		}
-		return sliceEqualsReflect(rv, b)
+		return sliceEqualsReflectWith(rv, b, conv)
 	case reflect.Map:
 		if rv.Type().Key().Kind() != reflect.String {
 			return reflect.DeepEqual(rv.Interface(), b)
@@ -136,7 +155,7 @@ func valuesEqualReflect(rv reflect.Value, b any) bool {
 		}
 		for k, yv := range y {
 			ev := rv.MapIndex(reflect.ValueOf(k))
-			if !ev.IsValid() || !valuesEqualReflect(ev, yv) {
+			if !ev.IsValid() || !valuesEqualReflectWith(ev, yv, conv) {
 				return false
 			}
 		}
@@ -146,18 +165,18 @@ func valuesEqualReflect(rv reflect.Value, b any) bool {
 			return valuesEqual(normalizeReflect(rv), b)
 		}
 		y, ok := b.(map[string]any)
-		return ok && valuesEqual(structToMap(rv), y)
+		return ok && valuesEqualWith(structToMap(rv), y, conv)
 	}
 	return reflect.DeepEqual(rv.Interface(), b)
 }
 
-func sliceEqualsReflect(rv reflect.Value, b any) bool {
+func sliceEqualsReflectWith(rv reflect.Value, b any, conv *converterRegistry) bool {
 	y, ok := b.([]any)
 	if !ok || rv.Len() != len(y) {
 		return false
 	}
 	for i := range y {
-		if !valuesEqualReflect(rv.Index(i), y[i]) {
+		if !valuesEqualReflectWith(rv.Index(i), y[i], conv) {
 			return false
 		}
 	}
@@ -206,7 +225,7 @@ func compareValues(a, b any) (cmp int, ok bool) {
 func compareIntToAny(x int64, b any) (int, bool) {
 	switch y := b.(type) {
 	case int64:
-		return cmpOrdered(x, y), true
+		return cmp.Compare(x, y), true
 	case float64:
 		if math.IsNaN(y) {
 			return 0, false
@@ -225,7 +244,7 @@ func compareFloatToAny(x float64, b any) (int, bool) {
 		if math.IsNaN(y) {
 			return 0, false
 		}
-		return cmpOrdered(x, y), true
+		return cmp.Compare(x, y), true
 	case int64:
 		return -compareIntFloat(y, x), true
 	}
@@ -264,16 +283,6 @@ func compareReflect(rv reflect.Value, b any) (int, bool) {
 	return 0, false
 }
 
-func cmpOrdered[T int64 | float64](x, y T) int {
-	switch {
-	case x < y:
-		return -1
-	case x > y:
-		return 1
-	}
-	return 0
-}
-
 // compareIntFloat compares exactly, without rounding i through float64.
 // f must not be NaN.
 func compareIntFloat(i int64, f float64) int {
@@ -284,8 +293,8 @@ func compareIntFloat(i int64, f float64) int {
 		return 1
 	}
 	t := math.Trunc(f)
-	if c := cmpOrdered(i, int64(t)); c != 0 {
+	if c := cmp.Compare(i, int64(t)); c != 0 {
 		return c
 	}
-	return cmpOrdered(t, f)
+	return cmp.Compare(t, f)
 }
