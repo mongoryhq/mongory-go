@@ -73,7 +73,9 @@ type notMatcher struct {
 	priorityNode
 	inner        matcher
 	documentOnly bool
-	structKind   atomic.Pointer[structContainer] // last struct type seen by matchReflect
+	getters      *getterRegistry
+	field        string
+	structKind   atomic.Pointer[structContainer] // first struct type seen by matchReflect
 }
 
 type structContainer struct {
@@ -94,8 +96,32 @@ func buildNot(ctx *compileCtx, condition any) (matcher, error) {
 	return m, nil
 }
 
+func (m *notMatcher) hasFieldHook(rv reflect.Value) bool {
+	getter, resolvers := m.getters.resolveFor(rv.Type(), m.field)
+	if getter != nil {
+		return true
+	}
+	for _, r := range resolvers {
+		if _, ok := r.invoke(rv, r.needPtr, m.field); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *notMatcher) isDocument(record any) bool {
+	if isFieldContainer(record) {
+		return true
+	}
+	if m.getters == nil || record == nil || record == missing {
+		return false
+	}
+	rv, ok := unwrapReflect(reflect.ValueOf(record))
+	return ok && m.hasFieldHook(rv)
+}
+
 func (m *notMatcher) match(record any) bool {
-	if m.documentOnly && !isFieldContainer(record) {
+	if m.documentOnly && !m.isDocument(record) {
 		return false
 	}
 	return !m.inner.match(record)
@@ -112,16 +138,27 @@ func (m *notMatcher) matchReflect(rv reflect.Value) bool {
 // keeping the struct hot path free of the shared struct-info cache.
 func (m *notMatcher) isDocumentReflect(rv reflect.Value) bool {
 	u, ok := unwrapReflect(rv)
-	if !ok || u.Kind() != reflect.Struct {
-		return ok && isFieldContainerReflect(u)
+	if !ok {
+		return false
+	}
+	if u.Kind() != reflect.Struct {
+		return isFieldContainerReflect(u) || (m.getters != nil && m.hasFieldHook(u))
 	}
 	t := u.Type()
 	if c := m.structKind.Load(); c != nil && c.typ == t {
 		return c.ok
 	}
 	isDoc := isFieldContainerReflect(u)
-	m.structKind.Store(&structContainer{typ: t, ok: isDoc})
-	return isDoc
+	if isDoc || m.getters == nil || len(m.getters.resolvers) == 0 {
+		if !isDoc && m.getters != nil {
+			isDoc = m.hasFieldHook(u)
+		}
+		if m.structKind.Load() == nil {
+			m.structKind.CompareAndSwap(nil, &structContainer{typ: t, ok: isDoc})
+		}
+		return isDoc
+	}
+	return m.hasFieldHook(u)
 }
 
 func (m *notMatcher) priority() int { return 2 + m.inner.priority() }
@@ -130,7 +167,7 @@ func (m *notMatcher) meta() nodeMeta {
 }
 func (m *notMatcher) explainChildren() []matcher { return []matcher{m.inner} }
 func (m *notMatcher) traceNode(record any) (bool, TraceNode) {
-	if m.documentOnly && !isFieldContainer(record) {
+	if m.documentOnly && !m.isDocument(record) {
 		return false, newTraceNode(m.meta(), false, record)
 	}
 	return traceWrappedNode(record, m.meta(), m.inner, true)

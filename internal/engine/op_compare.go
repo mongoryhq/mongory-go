@@ -19,6 +19,9 @@ func init() {
 	register("$ne", func(ctx *compileCtx, c any) (matcher, error) {
 		if c == nil {
 			// Not lifted here (e.g. under $not or $elemMatch): negate the null condition.
+			if err := ctx.addNode(); err != nil {
+				return nil, err
+			}
 			inner, err := buildNull(ctx)
 			if err != nil {
 				return nil, err

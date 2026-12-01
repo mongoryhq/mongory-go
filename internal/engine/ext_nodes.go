@@ -148,6 +148,9 @@ func (m *extFieldMatcher) matchReflect(rv reflect.Value) bool {
 			return evalMatcherOnRaw(m.literal, missing)
 		}
 		if rv.Kind() == reflect.Array && rv.Type().Elem().Kind() == reflect.Uint8 {
+			if m.shouldPropagateMissing() {
+				return m.evalLiteral(missing)
+			}
 			return false
 		}
 		if m.isIndex {

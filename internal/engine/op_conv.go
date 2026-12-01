@@ -34,6 +34,68 @@ func (m convValueMatcher) meta() nodeMeta                         { return m.inn
 func (m convValueMatcher) explainChildren() []matcher             { return explainChildrenOf(m.inner) }
 func (m convValueMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
 
+// nullConvMatcher implements $eq: nil and literal null when converters are
+// registered, checking array elements as well as scalar values.
+type nullConvMatcher struct {
+	conv *converterRegistry
+}
+
+func (m nullConvMatcher) match(record any) bool {
+	if record == nil || record == missing {
+		return true
+	}
+	if converted, ok := m.conv.applyNormalized(record); ok {
+		return nullMatcher{}.match(converted)
+	}
+	if arr, ok := record.([]any); ok {
+		for _, e := range arr {
+			if e == nil {
+				return true
+			}
+			if ce, ok := m.conv.applyNormalized(e); ok {
+				if ce == nil {
+					return true
+				}
+				continue
+			}
+			if _, ok := normalizeFast(e); !ok {
+				if _, ok := unwrapReflect(reflect.ValueOf(e)); !ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (m nullConvMatcher) matchReflect(rv reflect.Value) bool {
+	u, ok := unwrapReflect(rv)
+	if !ok {
+		return true
+	}
+	if converted, ok := m.conv.applyReflectNormalized(rv); ok {
+		return nullMatcher{}.match(converted)
+	}
+	if isReflectList(u) {
+		for i := range u.Len() {
+			elem := u.Index(i)
+			if _, eok := unwrapReflect(elem); !eok {
+				return true
+			}
+			if ce, ok := m.conv.applyReflectNormalized(elem); ok && ce == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (nullConvMatcher) priority() int { return 2 }
+func (m nullConvMatcher) meta() nodeMeta {
+	return nodeMeta{kind: "null", label: "Eq(nil) | NotExists", priority: m.priority()}
+}
+func (m nullConvMatcher) traceNode(record any) (bool, TraceNode) { return traceLeafNode(m, record) }
+
 // eqConvMatcher implements $eq and $ne when converters are registered.
 type eqConvMatcher struct {
 	condition any
@@ -130,6 +192,9 @@ func (m inConvMatcher) matchReflect(rv reflect.Value) bool {
 }
 
 func (m inConvMatcher) contains(v any) bool {
+	if v == missing {
+		return m.in.hasNull
+	}
 	if converted, ok := m.conv.applyNormalized(v); ok {
 		return m.in.contains(converted)
 	}

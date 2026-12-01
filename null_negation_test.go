@@ -110,3 +110,155 @@ func TestNegationCompileLimits(t *testing.T) {
 		t.Fatal("expected unknown operator in the positive part to fail")
 	}
 }
+
+type nullableBox struct {
+	set bool
+	val any
+}
+
+type scalarTag int
+
+func TestNullAndNegationEdgeRegressions(t *testing.T) {
+	// Bug #2: splitNegations must preserve sibling literal nil sub-fields.
+	mSib := mongory.MustCompile(mongory.M{"a.b": mongory.M{"$ne": nil}, "a.c": nil})
+	for _, tc := range []struct {
+		rec  mongory.M
+		want bool
+	}{
+		{mongory.M{"a": mongory.M{"b": 1, "c": nil}}, true},
+		{mongory.M{"a": mongory.M{"b": 1}}, true},
+		{mongory.M{"a": mongory.M{"b": 1, "c": 999}}, false},
+		{mongory.M{"a": mongory.M{"b": nil, "c": nil}}, false},
+	} {
+		if got := mSib.Match(tc.rec); got != tc.want {
+			t.Fatalf("sibling nil Match(%#v) = %v, want %v", tc.rec, got, tc.want)
+		}
+	}
+
+	// Bug #3: $eq: null / unlifted $ne: null must scan arrays even outside Literal.
+	for _, tc := range []struct {
+		cond mongory.M
+		rec  any
+		want bool
+	}{
+		{mongory.M{"$eq": nil}, A{1, nil}, true},
+		{mongory.M{"$eq": nil}, A{1, 2}, false},
+		{mongory.M{"a": mongory.M{"$or": A{mongory.M{"$eq": nil}, mongory.M{"$eq": 99}}}}, mongory.M{"a": A{1, nil}}, true},
+		{mongory.M{"a": mongory.M{"$or": A{mongory.M{"$eq": nil}, mongory.M{"$eq": 99}}}}, mongory.M{"a": A{1, 2}}, false},
+		{mongory.M{"a": mongory.M{"$and": A{mongory.M{"$ne": nil}}}}, mongory.M{"a": A{1, nil}}, false},
+		{mongory.M{"a": mongory.M{"$and": A{mongory.M{"$ne": nil}}}}, mongory.M{"a": A{1, 2}}, true},
+		{mongory.M{"a": mongory.M{"$not": mongory.M{"$ne": nil}}}, mongory.M{"a": A{1, nil}}, true},
+		{mongory.M{"a": mongory.M{"$not": mongory.M{"$ne": nil}}}, mongory.M{"a": A{1, 2}}, false},
+		{mongory.M{"a": mongory.M{"$elemMatch": mongory.M{"$eq": nil}}}, mongory.M{"a": A{A{1, nil}}}, true},
+	} {
+		m := mongory.MustCompile(tc.cond)
+		if got := m.Match(tc.rec); got != tc.want {
+			t.Fatalf("array null Match(%v, %#v) = %v, want %v", tc.cond, tc.rec, got, tc.want)
+		}
+	}
+
+	// Bug #3 + #4: converter parity for nullConvMatcher and inConvMatcher (<16 & >=16).
+	convOpt := mongory.WithConverter(func(b nullableBox) any {
+		if !b.set {
+			return nil
+		}
+		return b.val
+	})
+	mConvNull := mongory.MustCompile(mongory.M{"a": mongory.M{"$or": A{mongory.M{"$eq": nil}}}}, convOpt)
+	if !mConvNull.Match(mongory.M{"a": A{1, nullableBox{set: false}}}) {
+		t.Fatal("expected converter nil in array to match $eq: null under $or")
+	}
+	if mConvNull.Match(mongory.M{"a": A{1, nullableBox{set: true, val: 2}}}) {
+		t.Fatal("expected non-nil converter element in array not to match $eq: null under $or")
+	}
+	type convSliceHolder struct{ Items []nullableBox }
+	mConvSlice := mongory.MustCompile(mongory.M{"Items": mongory.M{"$or": A{mongory.M{"$eq": nil}}}}, convOpt)
+	if !mConvSlice.Match(convSliceHolder{Items: []nullableBox{{set: true, val: 1}, {set: false}}}) {
+		t.Fatal("expected reflect converter nil element to match $eq: null under $or")
+	}
+	if mConvSlice.Match(convSliceHolder{Items: []nullableBox{{set: true, val: 1}}}) {
+		t.Fatal("expected reflect converter non-nil slice not to match $eq: null under $or")
+	}
+
+	largeWithNil := make(A, 20)
+	for i := range 19 {
+		largeWithNil[i] = i + 10
+	}
+	largeWithNil[19] = nil
+	for _, list := range []A{A{nil, 1}, largeWithNil} {
+		mIn := mongory.MustCompile(mongory.M{"a": mongory.M{"$in": list}}, convOpt)
+		if !mIn.Match(mongory.M{}) {
+			t.Fatalf("expected $in(%d items w/ nil) with converter to match missing", len(list))
+		}
+		mNin := mongory.MustCompile(mongory.M{"a": mongory.M{"$nin": list}}, convOpt)
+		if mNin.Match(mongory.M{}) {
+			t.Fatalf("expected $nin(%d items w/ nil) with converter to reject missing", len(list))
+		}
+	}
+
+	// Bug #6: notMatcher honors WithField / WithFieldResolver on scalar / time types.
+	tNow := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	mGetter := mongory.MustCompile(
+		mongory.M{"year": mongory.M{"$ne": nil}},
+		mongory.WithField("year", func(t time.Time) any { return t.Year() }),
+	)
+	if !mGetter.Match(tNow) {
+		t.Fatal("expected WithField getter on time.Time to satisfy $ne: nil")
+	}
+	if matched, _ := mGetter.TraceTree(tNow); !matched {
+		t.Fatal("expected TraceTree for WithField getter on time.Time to match")
+	}
+	if mGetter.Match("not-a-time") {
+		t.Fatal("expected unhandled scalar not to satisfy $ne: nil")
+	}
+
+	mResolver := mongory.MustCompile(
+		mongory.M{"tag": mongory.M{"$ne": nil}},
+		mongory.WithFieldResolver(func(s scalarTag, field string) (any, bool) {
+			if field == "tag" {
+				return int(s), s > 0
+			}
+			return nil, false
+		}),
+	)
+	if !mResolver.Match(scalarTag(5)) || mResolver.Match(scalarTag(-1)) {
+		t.Fatal("unexpected WithFieldResolver result on named scalar with $ne: nil")
+	}
+	if matched, _ := mResolver.TraceTree(scalarTag(5)); !matched {
+		t.Fatal("expected TraceTree for WithFieldResolver on named scalar to match")
+	}
+
+	// Bug #7: evalMatcherOnRaw with custom op must respect documentOnly on *notMatcher,
+	// and extFieldMatcher [N]byte raw branch must propagate missing.
+	customPositive := mongory.WithOperator("$pos", mongory.Operator{
+		Compile: func(any) (mongory.Predicate, error) {
+			return func(val any, exists bool) bool {
+				n, ok := val.(int)
+				return exists && ok && n > 0
+			}, nil
+		},
+	})
+	mCustom := mongory.MustCompile(
+		mongory.M{"items": mongory.M{"$elemMatch": mongory.M{"$or": A{
+			mongory.M{"a": mongory.M{"$ne": nil}},
+			mongory.M{"b": mongory.M{"$pos": true}},
+		}}}},
+		customPositive,
+	)
+	if mCustom.Match(mongory.M{"items": A{1, nil}}) {
+		t.Fatal("expected scalar/nil elements in $elemMatch not to satisfy lifted $ne: nil when custom op active")
+	}
+	if !mCustom.Match(mongory.M{"items": A{mongory.M{"a": 1}}}) {
+		t.Fatal("expected object element in $elemMatch to satisfy lifted $ne: nil when custom op active")
+	}
+
+	type byteHolder struct{ Raw [4]byte }
+	mBytesRaw := mongory.MustCompile(mongory.M{"Raw.x": mongory.M{"$pos": true}}, customPositive)
+	if mBytesRaw.Match(byteHolder{Raw: [4]byte{1, 2, 3, 4}}) {
+		t.Fatal("expected nested [4]byte under custom op to propagate missing and fail $pos")
+	}
+	mBytesMissing := mongory.MustCompile(mongory.M{"Raw": mongory.M{"x": mongory.M{"$exists": false}}, "other": mongory.M{"$pos": true}}, customPositive)
+	if !mBytesMissing.Match(mongory.M{"Raw": [4]byte{1, 2, 3, 4}, "other": 1}) {
+		t.Fatal("expected nested $exists: false over [4]byte with raw custom op sibling to match")
+	}
+}
