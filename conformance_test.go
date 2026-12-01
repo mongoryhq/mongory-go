@@ -3,6 +3,7 @@ package mongory_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,10 +30,22 @@ type specSuite struct {
 	} `json:"records"`
 }
 
+func resolveSpecDir() string {
+	if env := os.Getenv("MONGORY_SPEC_DIR"); env != "" {
+		return env
+	}
+	for _, candidate := range []string{"mongory-spec", filepath.Join("..", "mongory-spec")} {
+		if info, err := os.Stat(filepath.Join(candidate, "fixtures")); err == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func TestConformance(t *testing.T) {
-	specDir := os.Getenv("MONGORY_SPEC_DIR")
+	specDir := resolveSpecDir()
 	if specDir == "" {
-		t.Skip("MONGORY_SPEC_DIR not set")
+		t.Skip("mongory-spec fixtures not found and MONGORY_SPEC_DIR not set")
 	}
 	for _, dir := range conformanceDirs {
 		files, err := filepath.Glob(filepath.Join(specDir, "fixtures", dir, "*.json"))
@@ -63,17 +76,27 @@ func runSpecFile(t *testing.T, file string) {
 		t.Run(filepath.Base(file)+"/"+s.Description, func(t *testing.T) {
 			m, err := mongory.Compile(s.Condition)
 			if s.Error {
-				if err == nil {
-					t.Fatalf("expected error for condition %v", s.Condition)
+				if !errors.Is(err, mongory.ErrInvalidCondition) {
+					t.Fatalf("expected ErrInvalidCondition for condition %v, got %v", s.Condition, err)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("Compile: %v", err)
 			}
+			if len(s.Records) == 0 {
+				t.Fatalf("suite %q has no records", s.Description)
+			}
+			if m.ExplainTree() == nil {
+				t.Fatalf("ExplainTree() returned nil for suite %q", s.Description)
+			}
 			for _, r := range s.Records {
 				if got := m.Match(r.Data); got != r.Expected {
 					t.Errorf("Match(%v) = %v, want %v", r.Data, got, r.Expected)
+				}
+				traced, tree := m.TraceTree(r.Data)
+				if traced != r.Expected || tree == nil {
+					t.Errorf("TraceTree(%v) = (%v, %v), want (%v, non-nil)", r.Data, traced, tree, r.Expected)
 				}
 			}
 		})

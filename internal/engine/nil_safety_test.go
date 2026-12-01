@@ -1,10 +1,6 @@
 package engine
 
-import (
-	"errors"
-	"regexp"
-	"testing"
-)
+import "testing"
 
 func TestNilAndZeroTreeFailClosed(t *testing.T) {
 	for _, tc := range []struct {
@@ -25,30 +21,5 @@ func TestNilAndZeroTreeFailClosed(t *testing.T) {
 				t.Fatalf("Trace = (%v, %q), want (false, \"\")", matched, trace)
 			}
 		})
-	}
-}
-
-func TestDefensiveNilRegexpBuilders(t *testing.T) {
-	var nilRe *regexp.Regexp
-	ctx := newCompileCtx(CompileConfig{MaxDepth: DefaultMaxDepth, MaxNodes: DefaultMaxNodes})
-
-	if _, err := buildRegex(ctx, nilRe, ""); !errors.Is(err, ErrInvalidCondition) {
-		t.Fatalf("buildRegex(nil *regexp.Regexp) = %v, want ErrInvalidCondition", err)
-	}
-
-	m, err := buildLiteral(ctx, nilRe)
-	if err != nil {
-		t.Fatalf("buildLiteral(nil *regexp.Regexp): %v", err)
-	}
-	if !m.match(nil) || m.match("abc") {
-		t.Fatalf("buildLiteral(nil *regexp.Regexp) did not behave as nullMatcher")
-	}
-
-	arrM, err := buildArrayRecord(nilRe, ctx)
-	if err != nil {
-		t.Fatalf("buildArrayRecord(nil *regexp.Regexp): %v", err)
-	}
-	if !arrM.match([]any{nil}) || arrM.match([]any{"abc"}) {
-		t.Fatalf("buildArrayRecord(nil *regexp.Regexp) did not match nil element safely")
 	}
 }

@@ -8,7 +8,7 @@ import (
 func TestBuildArrayRecordInheritsConfigWithoutLimits(t *testing.T) {
 	cfg := CompileConfig{
 		MaxDepth: 4,
-		MaxNodes: 2,
+		MaxNodes: 5,
 	}
 	WithOptions(
 		WithTypeConverter(func(id fakeOID) any { return string(id[:]) }),
@@ -25,16 +25,13 @@ func TestBuildArrayRecordInheritsConfigWithoutLimits(t *testing.T) {
 	).apply(&cfg)
 
 	ctx := newCompileCtx(cfg)
-	// Simulate many element checks exceeding the small MaxNodes limit of 2 if limits applied.
+	// Build a literal with 3 operators inside tight non-zero MaxDepth/MaxNodes.
 	cond := map[string]any{
 		"$rawHas": "go",
 		"$in":     []any{"go", "rust"},
 		"$ne":     "bad",
 	}
-	lit, err := buildLiteral(newCompileCtx(CompileConfig{
-		converters: cfg.converters,
-		operators:  cfg.operators,
-	}), cond)
+	lit, err := buildLiteral(ctx, cond)
 	if err != nil {
 		t.Fatalf("buildLiteral failed: %v", err)
 	}
@@ -45,6 +42,8 @@ func TestBuildArrayRecordInheritsConfigWithoutLimits(t *testing.T) {
 	if extLit.arrayCtx.maxDepth != 0 || extLit.arrayCtx.maxNodes != 0 {
 		t.Fatalf("expected zeroed limits on arrayCtx, got depth=%d nodes=%d", extLit.arrayCtx.maxDepth, extLit.arrayCtx.maxNodes)
 	}
+	// Saturate parent node budget; lazy arrayRecord uses limit-free arrayCtx and must still succeed.
+	ctx.nodes = cfg.MaxNodes
 	m, err := buildArrayRecord(extLit.condition, extLit.arrayCtx)
 	if err != nil {
 		t.Fatalf("buildArrayRecord failed: %v", err)
@@ -52,7 +51,6 @@ func TestBuildArrayRecordInheritsConfigWithoutLimits(t *testing.T) {
 	if !m.match([]any{"go"}) || m.match([]any{"rust"}) {
 		t.Fatalf("arrayRecord inherited custom op mismatch: go=%v rust=%v", m.match([]any{"go"}), m.match([]any{"rust"}))
 	}
-	_ = ctx
 }
 
 type fakeOID [4]byte

@@ -27,6 +27,7 @@ func TestOperatorConstants(t *testing.T) {
 		{"Present", op.Present, "$present"},
 		{"And", op.And, "$and"},
 		{"Or", op.Or, "$or"},
+		{"Nor", op.Nor, "$nor"},
 		{"Not", op.Not, "$not"},
 		{"ElemMatch", op.ElemMatch, "$elemMatch"},
 		{"Every", op.Every, "$every"},
@@ -56,6 +57,9 @@ func TestOperatorConstantsWithCompile(t *testing.T) {
 			mongory.M{op.Or: mongory.A{
 				mongory.M{"active": true},
 				mongory.M{"vip": true},
+			}},
+			mongory.M{op.Nor: mongory.A{
+				mongory.M{"deleted": true},
 			}},
 		},
 	}

@@ -31,7 +31,9 @@ func TestNilRegexpCondition(t *testing.T) {
 	if m.Match(named{Name: "abc"}) {
 		t.Fatalf("unexpected match on struct string field")
 	}
-	_ = m.Explain()
+	if m.Explain() == "" {
+		t.Fatal("expected non-empty Explain output")
+	}
 	if matched, _ := m.Trace(M{"name": "abc"}); matched {
 		t.Fatalf("unexpected trace match")
 	}

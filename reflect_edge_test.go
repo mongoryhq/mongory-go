@@ -2,6 +2,7 @@ package mongory_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -370,8 +371,8 @@ func TestEdgeCompareReflectInFastGuardsAndErrors(t *testing.T) {
 		{"$nor": "not-a-slice"},
 		{"$and": mongory.A{mongory.M{"$bogus": 1}}},
 	} {
-		if _, err := mongory.Compile(bad); err == nil {
-			t.Fatalf("expected error for %v", bad)
+		if _, err := mongory.Compile(bad); !errors.Is(err, mongory.ErrInvalidCondition) {
+			t.Fatalf("expected ErrInvalidCondition for %v, got %v", bad, err)
 		}
 	}
 }

@@ -372,19 +372,14 @@ func TestWithFieldAndResolver(t *testing.T) {
 			t.Fatal("unexpected named map match")
 		}
 
-		// Unaddressable value struct whose *pointer implements dynRecord interface:
-		type valStructImpl struct {
-			p ptrGetterRecord
-		}
+		// Match directly on struct pointer AND copy-able struct value via map value (non-addressable):
 		mIface := mongory.MustCompile(M{"k1": "v1"}, opts)
 		valRec := ptrGetterRecord{attrs: M{"k1": "v1"}}
-		// Match directly on struct pointer AND copy-able struct value via map value (non-addressable):
 		wrap := map[string]ptrGetterRecord{"rec": valRec}
 		mNested := mongory.MustCompile(M{"rec.k1": "v1"}, opts)
 		if !mIface.Match(&valRec) || !mNested.Match(wrap) {
 			t.Fatal("expected pointer-receiver interface resolver to work on addressable and unaddressable structs")
 		}
-		_ = valStructImpl{}
 	})
 }
 
@@ -1067,13 +1062,14 @@ func TestConverterContainersAndExtFields(t *testing.T) {
 			t.Fatalf("Trace failed on extFieldMatcher inline map:\n%s", tr)
 		}
 
-		// Trigger extLiteralMatcher arrayRecord Trace:
+		// Trigger extLiteralMatcher arrayRecord Trace (MatchElements is false so array is passed whole -> false):
 		mArrTrace := mongory.MustCompile(M{"arr": M{"$isTypedNilInt": true}}, mongory.WithOptions(rawOpts))
-		if ok, tr := mArrTrace.Trace(M{"arr": A{nilInt}}); ok || tr == "" {
-			// MatchElements is false so array passed whole; both Match and Trace agree false
-			if ok != mArrTrace.Match(M{"arr": A{nilInt}}) {
-				t.Fatalf("Match vs Trace mismatch:\n%s", tr)
-			}
+		ok, tr := mArrTrace.Trace(M{"arr": A{nilInt}})
+		if ok || tr == "" {
+			t.Fatalf("expected (false, non-empty trace) on array whole with $isTypedNilInt, got (%v, %q)", ok, tr)
+		}
+		if mArrTrace.Match(M{"arr": A{nilInt}}) {
+			t.Fatal("expected Match false on array whole with $isTypedNilInt")
 		}
 
 		// Field-level $nor containing custom op must keep raw typed nil for custom op:

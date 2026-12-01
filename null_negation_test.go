@@ -108,14 +108,14 @@ func TestNegationCompileLimits(t *testing.T) {
 	if limited == 0 {
 		t.Fatal("expected small node limits to reject the condition")
 	}
-	if _, err := mongory.Compile(mongory.M{"a": mongory.M{"$nin": 5, "$ne": nil}}); err == nil {
-		t.Fatal("expected $nin with a non-array to fail")
+	if _, err := mongory.Compile(mongory.M{"a": mongory.M{"$nin": 5, "$ne": nil}}); !errors.Is(err, mongory.ErrInvalidCondition) {
+		t.Fatalf("expected $nin with a non-array to fail with ErrInvalidCondition, got %v", err)
 	}
 	if _, err := mongory.Compile(mongory.M{"a": mongory.M{"$gt": 0, "$ne": mongory.M{"$foo": 1}}}); err != nil {
 		t.Fatalf("$ne with an object value is a literal: %v", err)
 	}
-	if _, err := mongory.Compile(mongory.M{"a": mongory.M{"$gt": 0, "$foo": 1, "$ne": nil}}); err == nil {
-		t.Fatal("expected unknown operator in the positive part to fail")
+	if _, err := mongory.Compile(mongory.M{"a": mongory.M{"$gt": 0, "$foo": 1, "$ne": nil}}); !errors.Is(err, mongory.ErrInvalidCondition) {
+		t.Fatalf("expected unknown operator in the positive part to fail with ErrInvalidCondition, got %v", err)
 	}
 }
 
@@ -213,8 +213,8 @@ func TestNullAndNegationEdgeRegressions(t *testing.T) {
 	if !mGetter.Match(tNow) {
 		t.Fatal("expected WithField getter on time.Time to satisfy $ne: nil")
 	}
-	if matched, _ := mGetter.TraceTree(tNow); !matched {
-		t.Fatal("expected TraceTree for WithField getter on time.Time to match")
+	if matched, tree := mGetter.TraceTree(tNow); !matched || tree == nil {
+		t.Fatalf("expected TraceTree for WithField getter on time.Time to match with non-nil tree, got (%v, %v)", matched, tree)
 	}
 	if mGetter.Match("not-a-time") {
 		t.Fatal("expected unhandled scalar not to satisfy $ne: nil")
@@ -232,8 +232,8 @@ func TestNullAndNegationEdgeRegressions(t *testing.T) {
 	if !mResolver.Match(scalarTag(5)) || mResolver.Match(scalarTag(-1)) {
 		t.Fatal("unexpected WithFieldResolver result on named scalar with $ne: nil")
 	}
-	if matched, _ := mResolver.TraceTree(scalarTag(5)); !matched {
-		t.Fatal("expected TraceTree for WithFieldResolver on named scalar to match")
+	if matched, tree := mResolver.TraceTree(scalarTag(5)); !matched || tree == nil {
+		t.Fatalf("expected TraceTree for WithFieldResolver on named scalar to match with non-nil tree, got (%v, %v)", matched, tree)
 	}
 
 	// Bug #7: evalMatcherOnRaw with custom op must respect documentOnly on *notMatcher,
@@ -294,8 +294,8 @@ func TestNullAndNegationCoveragePaths(t *testing.T) {
 	if matched, _ := mConvDirect.Trace(mongory.M{"a": nullableBox{set: false}}); !matched {
 		t.Fatal("expected Trace to match boxed nil")
 	}
-	if matched, _ := mConvDirect.TraceTree(mongory.M{"a": nullableBox{set: false}}); !matched {
-		t.Fatal("expected TraceTree to match boxed nil")
+	if matched, tree := mConvDirect.TraceTree(mongory.M{"a": nullableBox{set: false}}); !matched || tree == nil {
+		t.Fatalf("expected TraceTree to match boxed nil with non-nil tree, got (%v, %v)", matched, tree)
 	}
 
 	one := 1
