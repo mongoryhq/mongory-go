@@ -6,32 +6,48 @@ import (
 )
 
 func init() {
-	register("$elemMatch", buildElemMatch)
-	register("$every", buildEvery)
+	register("$elemMatch", buildArrayElem("$elemMatch", true))
+	register("$every", buildArrayElem("$every", false))
 	register("$size", buildSize)
 }
 
-// elemMatchMatcher matches an array with at least one element satisfying the
-// condition.
-type elemMatchMatcher struct {
+// arrayElemMatcher implements $elemMatch (stopOn=true) and $every (stopOn=false)
+// over array elements.
+type arrayElemMatcher struct {
 	priorityNode
-	inner matcher
-	raw   bool
+	inner  matcher
+	raw    bool
+	stopOn bool
 }
 
 func buildElemMatch(ctx *compileCtx, condition any) (matcher, error) {
-	inner, err := buildElementCondition(ctx, "$elemMatch", condition)
-	if err != nil {
-		return nil, err
-	}
-	m := &elemMatchMatcher{inner: inner, raw: containsCustomOp(inner)}
-	attachChild(inner, m)
-	return m, nil
+	return buildArrayElem("$elemMatch", true)(ctx, condition)
 }
 
-func matchListElementsAny(record any, inner matcher, raw, stopOn bool) bool {
-	arr, ok := record.([]any)
-	if !ok || len(arr) == 0 {
+func buildArrayElem(operator string, stopOn bool) builderFunc {
+	return func(ctx *compileCtx, condition any) (matcher, error) {
+		inner, err := buildElementCondition(ctx, operator, condition)
+		if err != nil {
+			return nil, err
+		}
+		m := &arrayElemMatcher{inner: inner, raw: containsCustomOp(inner), stopOn: stopOn}
+		attachChild(inner, m)
+		return m, nil
+	}
+}
+
+func matchListElements(v any, inner matcher, raw, stopOn bool) bool {
+	if arr, ok := v.([]any); ok {
+		return matchListElementsSlice(arr, inner, raw, stopOn)
+	}
+	if v == nil || v == missing {
+		return false
+	}
+	return matchListElementsReflect(reflect.ValueOf(v), inner, raw, stopOn)
+}
+
+func matchListElementsSlice(arr []any, inner matcher, raw, stopOn bool) bool {
+	if len(arr) == 0 {
 		return false
 	}
 	if raw {
@@ -71,56 +87,25 @@ func matchListElementsReflect(rv reflect.Value, inner matcher, raw, stopOn bool)
 	return !stopOn
 }
 
-func (m *elemMatchMatcher) match(record any) bool {
-	return matchListElementsAny(record, m.inner, m.raw, true)
+func (m *arrayElemMatcher) match(record any) bool {
+	arr, ok := record.([]any)
+	return ok && matchListElementsSlice(arr, m.inner, m.raw, m.stopOn)
 }
 
-func (m *elemMatchMatcher) matchReflect(rv reflect.Value) bool {
-	return matchListElementsReflect(rv, m.inner, m.raw, true)
+func (m *arrayElemMatcher) matchReflect(rv reflect.Value) bool {
+	return matchListElementsReflect(rv, m.inner, m.raw, m.stopOn)
 }
 
-func (m *elemMatchMatcher) priority() int { return 8 + 2*m.inner.priority() }
-func (m *elemMatchMatcher) meta() nodeMeta {
-	return nodeMeta{kind: "elem_match", label: "ElemMatch", operator: "$elemMatch", priority: m.priority()}
-}
-func (m *elemMatchMatcher) explainChildren() []matcher { return []matcher{m.inner} }
-func (m *elemMatchMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceArrayElementsNode(record, m.meta(), m.inner, true)
-}
-
-// everyMatcher matches a non-empty array whose elements all satisfy the
-// condition.
-type everyMatcher struct {
-	priorityNode
-	inner matcher
-	raw   bool
-}
-
-func buildEvery(ctx *compileCtx, condition any) (matcher, error) {
-	inner, err := buildElementCondition(ctx, "$every", condition)
-	if err != nil {
-		return nil, err
+func (m *arrayElemMatcher) priority() int { return 8 + 2*m.inner.priority() }
+func (m *arrayElemMatcher) meta() nodeMeta {
+	if m.stopOn {
+		return nodeMeta{kind: "elem_match", label: "ElemMatch", operator: "$elemMatch", priority: m.priority()}
 	}
-	m := &everyMatcher{inner: inner, raw: containsCustomOp(inner)}
-	attachChild(inner, m)
-	return m, nil
-}
-
-func (m *everyMatcher) match(record any) bool {
-	return matchListElementsAny(record, m.inner, m.raw, false)
-}
-
-func (m *everyMatcher) matchReflect(rv reflect.Value) bool {
-	return matchListElementsReflect(rv, m.inner, m.raw, false)
-}
-
-func (m *everyMatcher) priority() int { return 8 + 2*m.inner.priority() }
-func (m *everyMatcher) meta() nodeMeta {
 	return nodeMeta{kind: "every", label: "Every", operator: "$every", priority: m.priority()}
 }
-func (m *everyMatcher) explainChildren() []matcher { return []matcher{m.inner} }
-func (m *everyMatcher) traceNode(record any) (bool, TraceNode) {
-	return traceArrayElementsNode(record, m.meta(), m.inner, false)
+func (m *arrayElemMatcher) explainChildren() []matcher { return []matcher{m.inner} }
+func (m *arrayElemMatcher) traceNode(record any) (bool, TraceNode) {
+	return traceArrayElementsNode(record, m.meta(), m.inner, m.stopOn)
 }
 
 func extractTraceList(record any) ([]any, bool) {

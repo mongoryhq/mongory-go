@@ -73,24 +73,7 @@ func isStructElem[E any]() bool {
 // preserving order. The input slice is not modified. Returns nil when nothing
 // matches.
 func Filter[S ~[]E, E any](records S, m *Matcher) S {
-	if m == nil || m.tree == nil {
-		return nil
-	}
-	var out S
-	if isStructElem[E]() {
-		for i := range records {
-			if m.Match(&records[i]) {
-				out = append(out, records[i])
-			}
-		}
-		return out
-	}
-	for _, r := range records {
-		if m.Match(r) {
-			out = append(out, r)
-		}
-	}
-	return out
+	return FilterLimit(records, m, -1)
 }
 
 // FilterLimit returns up to limit records in records that match m, preserving
@@ -100,9 +83,6 @@ func Filter[S ~[]E, E any](records S, m *Matcher) S {
 func FilterLimit[S ~[]E, E any](records S, m *Matcher, limit int) S {
 	if limit == 0 || m == nil || m.tree == nil {
 		return nil
-	}
-	if limit < 0 {
-		return Filter(records, m)
 	}
 	var out S
 	if isStructElem[E]() {

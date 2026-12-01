@@ -29,19 +29,7 @@ func containsCustomOp(m matcher) bool {
 		return true
 	case *extLiteralMatcher:
 		return x.hasCustomOp
-	case *allOf:
-		for _, c := range *x.children.Load() {
-			if containsCustomOp(c) {
-				return true
-			}
-		}
-	case *anyOf:
-		for _, c := range *x.children.Load() {
-			if containsCustomOp(c) {
-				return true
-			}
-		}
-	case *noneOf:
+	case *logicGroup:
 		for _, c := range *x.children.Load() {
 			if containsCustomOp(c) {
 				return true
@@ -49,9 +37,7 @@ func containsCustomOp(m matcher) bool {
 		}
 	case *notMatcher:
 		return containsCustomOp(x.inner)
-	case *elemMatchMatcher:
-		return x.raw
-	case *everyMatcher:
+	case *arrayElemMatcher:
 		return x.raw
 	}
 	return false
@@ -146,90 +132,46 @@ func (m *literalMatcher) activeMatcher() matcher {
 	return m.dispatched
 }
 
+func (m *literalMatcher) evalRaw(v any) bool {
+	if _, ok := v.([]any); ok {
+		m.ensureArrayRecord()
+		return m.arrayRecord != nil && evalMatcherOnRaw(m.arrayRecord, v)
+	}
+	if _, ok := v.(missingKey); !ok && v != nil {
+		rv := reflect.ValueOf(v)
+		if unwrapped, ok := unwrapReflect(rv); ok && isReflectList(unwrapped) {
+			m.ensureArrayRecord()
+			return m.arrayRecord != nil && m.arrayRecord.matchReflect(rv)
+		}
+	}
+	return evalMatcherOnRaw(m.dispatched, v)
+}
+
 func evalMatcherOnRaw(m matcher, v any) bool {
 	switch x := m.(type) {
 	case *extLiteralMatcher:
-		if _, ok := v.([]any); ok {
-			x.ensureArrayRecord()
-			return x.arrayRecord != nil && evalMatcherOnRaw(x.arrayRecord, v)
-		}
-		if _, ok := v.(missingKey); !ok && v != nil {
-			rv := reflect.ValueOf(v)
-			if unwrapped, ok := unwrapReflect(rv); ok && isReflectList(unwrapped) {
-				x.ensureArrayRecord()
-				return x.arrayRecord != nil && x.arrayRecord.matchReflect(rv)
-			}
-		}
-		return evalMatcherOnRaw(x.dispatched, v)
+		return x.evalRaw(v)
 	case *literalMatcher:
-		if _, ok := v.([]any); ok {
-			x.ensureArrayRecord()
-			return x.arrayRecord != nil && evalMatcherOnRaw(x.arrayRecord, v)
-		}
-		if _, ok := v.(missingKey); !ok && v != nil {
-			rv := reflect.ValueOf(v)
-			if unwrapped, ok := unwrapReflect(rv); ok && isReflectList(unwrapped) {
-				x.ensureArrayRecord()
-				return x.arrayRecord != nil && x.arrayRecord.matchReflect(rv)
-			}
-		}
-		return evalMatcherOnRaw(x.dispatched, v)
+		return x.evalRaw(v)
 	case customOpMatcher:
 		return x.match(v)
-	case *allOf:
+	case *logicGroup:
 		for _, c := range *x.children.Load() {
-			if !evalMatcherOnRaw(c, v) {
-				return false
+			if evalMatcherOnRaw(c, v) == x.stopOn {
+				return x.stopOn != x.invert
 			}
 		}
-		return true
-	case *anyOf:
-		for _, c := range *x.children.Load() {
-			if evalMatcherOnRaw(c, v) {
-				return true
-			}
-		}
-		return false
-	case *noneOf:
-		for _, c := range *x.children.Load() {
-			if evalMatcherOnRaw(c, v) {
-				return false
-			}
-		}
-		return true
+		return !x.stopOn != x.invert
 	case *notMatcher:
 		if x.documentOnly && !x.isDocument(v) {
 			return false
 		}
 		return !evalMatcherOnRaw(x.inner, v)
-	case *elemMatchMatcher:
-		return evalListElementsRaw(v, x.inner, true)
-	case *everyMatcher:
-		return evalListElementsRaw(v, x.inner, false)
+	case *arrayElemMatcher:
+		return matchListElements(v, x.inner, true, x.stopOn)
 	default:
 		return matchRaw(m, v)
 	}
-}
-
-func evalListElementsRaw(v any, inner matcher, stopOn bool) bool {
-	if arr, ok := v.([]any); ok {
-		if len(arr) == 0 {
-			return false
-		}
-		for _, e := range arr {
-			if evalMatcherOnRaw(inner, e) == stopOn {
-				return stopOn
-			}
-		}
-		return !stopOn
-	}
-	if v == nil {
-		return false
-	}
-	if _, isMissing := v.(missingKey); isMissing {
-		return false
-	}
-	return matchListElementsReflect(reflect.ValueOf(v), inner, true, stopOn)
 }
 
 func (m *literalMatcher) match(record any) bool {
@@ -274,22 +216,8 @@ func (m *literalMatcher) explainChildren() []matcher {
 	return explainChildrenOf(m.activeMatcher())
 }
 
-func isArrayRecordValue(v any) bool {
-	if _, ok := v.([]any); ok {
-		return true
-	}
-	if v == nil {
-		return false
-	}
-	if _, ok := v.(missingKey); ok {
-		return false
-	}
-	rv, ok := unwrapReflect(reflect.ValueOf(v))
-	return ok && isReflectList(rv)
-}
-
 func (m *literalMatcher) traceNode(record any) (bool, TraceNode) {
-	if isArrayRecordValue(record) {
+	if isListValue(record) {
 		m.ensureArrayRecord()
 		if m.arrayRecord == nil {
 			return false, newTraceNode(arrayRecordFailMeta(m.priority()), false, record)

@@ -199,6 +199,13 @@ func (r *converterRegistry) lookupIface(t reflect.Type) (converterEntry, bool) {
 	return converterEntry{}, false
 }
 
+func (r *converterRegistry) lookup(t reflect.Type) (converterEntry, bool) {
+	if entry, ok := r.lookupConcrete(t); ok {
+		return entry, true
+	}
+	return r.lookupIface(t)
+}
+
 // applyAny applies a registered converter to v and returns the raw (unnormalized)
 // converter output alongside matched=true. Nil pointers/interfaces never invoke
 // user callbacks and return (nil, false).
@@ -210,13 +217,7 @@ func (r *converterRegistry) applyAny(v any) (any, bool) {
 		return nil, false
 	}
 	t := reflect.TypeOf(v)
-	if entry, ok := r.lookupConcrete(t); ok {
-		if t.Kind() == reflect.Pointer && reflect.ValueOf(v).IsNil() {
-			return nil, false
-		}
-		return entry.convertAny(v), true
-	}
-	if entry, ok := r.lookupIface(t); ok {
+	if entry, ok := r.lookup(t); ok {
 		if t.Kind() == reflect.Pointer && reflect.ValueOf(v).IsNil() {
 			return nil, false
 		}
@@ -243,11 +244,7 @@ func (r *converterRegistry) applyReflect(rv reflect.Value) (any, bool) {
 				return nil, false
 			}
 			if rv.Kind() == reflect.Pointer {
-				t := rv.Type()
-				if entry, ok := r.lookupConcrete(t); ok {
-					return entry.convertReflect(rv), true
-				}
-				if entry, ok := r.lookupIface(t); ok {
+				if entry, ok := r.lookup(rv.Type()); ok {
 					return entry.convertReflect(rv), true
 				}
 			}
@@ -257,11 +254,7 @@ func (r *converterRegistry) applyReflect(rv reflect.Value) (any, bool) {
 			}
 			rv = rv.Elem()
 		default:
-			t := rv.Type()
-			if entry, ok := r.lookupConcrete(t); ok {
-				return entry.convertReflect(rv), true
-			}
-			if entry, ok := r.lookupIface(t); ok {
+			if entry, ok := r.lookup(rv.Type()); ok {
 				return entry.convertReflect(rv), true
 			}
 			return nil, false
@@ -333,23 +326,54 @@ type boundFieldResolver struct {
 	invoke  func(elemRV reflect.Value, needPtr bool, field string) (any, bool)
 }
 
-type fieldGetterEntry struct {
-	seq     int
+type targetMatcher struct {
 	typ     reflect.Type
 	isIface bool
 	isPtr   bool
 	elemTyp reflect.Type
-	field   string
-	invoke  func(elemRV reflect.Value, needPtr bool) any
+}
+
+func newTargetMatcher[T any]() targetMatcher {
+	typ := reflect.TypeFor[T]()
+	var elemTyp reflect.Type
+	if typ.Kind() == reflect.Pointer {
+		elemTyp = typ.Elem()
+	}
+	return targetMatcher{
+		typ:     typ,
+		isIface: typ.Kind() == reflect.Interface,
+		isPtr:   typ.Kind() == reflect.Pointer,
+		elemTyp: elemTyp,
+	}
+}
+
+func (m targetMatcher) matches(concreteType, ptrConcreteType reflect.Type) (matched, needPtr bool) {
+	if m.isIface {
+		if concreteType.Implements(m.typ) {
+			return true, false
+		}
+		if ptrConcreteType.Implements(m.typ) {
+			return true, true
+		}
+		return false, false
+	}
+	if m.isPtr {
+		return m.elemTyp == concreteType, true
+	}
+	return m.typ == concreteType, false
+}
+
+type fieldGetterEntry struct {
+	seq    int
+	target targetMatcher
+	field  string
+	invoke func(elemRV reflect.Value, needPtr bool) any
 }
 
 type fieldResolverEntry struct {
-	seq     int
-	typ     reflect.Type
-	isIface bool
-	isPtr   bool
-	elemTyp reflect.Type
-	invoke  func(elemRV reflect.Value, needPtr bool, field string) (any, bool)
+	seq    int
+	target targetMatcher
+	invoke func(elemRV reflect.Value, needPtr bool, field string) (any, bool)
 }
 
 type getterRegistry struct {
@@ -446,18 +470,11 @@ func WithField[T any](name string, get func(T) any) Option {
 			c.getters = &getterRegistry{}
 		}
 		c.getters.nextSeq++
-		var elemTyp reflect.Type
-		if typ.Kind() == reflect.Pointer {
-			elemTyp = typ.Elem()
-		}
 		c.getters.fields = append(c.getters.fields, fieldGetterEntry{
-			seq:     c.getters.nextSeq,
-			typ:     typ,
-			isIface: typ.Kind() == reflect.Interface,
-			isPtr:   typ.Kind() == reflect.Pointer,
-			elemTyp: elemTyp,
-			field:   name,
-			invoke:  makeTypedValueInvoker(get),
+			seq:    c.getters.nextSeq,
+			target: newTargetMatcher[T](),
+			field:  name,
+			invoke: makeTypedValueInvoker(get),
 		})
 	})
 }
@@ -480,35 +497,12 @@ func WithFieldResolver[T any](fn func(rec T, field string) (val any, ok bool)) O
 			c.getters = &getterRegistry{}
 		}
 		c.getters.nextSeq++
-		var elemTyp reflect.Type
-		if typ.Kind() == reflect.Pointer {
-			elemTyp = typ.Elem()
-		}
 		c.getters.resolvers = append(c.getters.resolvers, fieldResolverEntry{
-			seq:     c.getters.nextSeq,
-			typ:     typ,
-			isIface: typ.Kind() == reflect.Interface,
-			isPtr:   typ.Kind() == reflect.Pointer,
-			elemTyp: elemTyp,
-			invoke:  makeTypedResolverInvoker(fn),
+			seq:    c.getters.nextSeq,
+			target: newTargetMatcher[T](),
+			invoke: makeTypedResolverInvoker(fn),
 		})
 	})
-}
-
-func matchTargetType(entryTyp reflect.Type, isIface, isPtr bool, elemTyp, concreteType, ptrConcreteType reflect.Type) (matched bool, needPtr bool) {
-	if isIface {
-		if concreteType.Implements(entryTyp) {
-			return true, false
-		}
-		if ptrConcreteType.Implements(entryTyp) {
-			return true, true
-		}
-		return false, false
-	}
-	if isPtr {
-		return elemTyp == concreteType, true
-	}
-	return entryTyp == concreteType, false
 }
 
 // resolveFor returns the matching static getter (if any) and ordered dynamic
@@ -528,12 +522,12 @@ func (r *getterRegistry) resolveFor(concreteType reflect.Type, field string) (*b
 		if e.field != field {
 			continue
 		}
-		matched, needPtr := matchTargetType(e.typ, e.isIface, e.isPtr, e.elemTyp, concreteType, ptrType)
+		matched, needPtr := e.target.matches(concreteType, ptrType)
 		if !matched {
 			continue
 		}
 		rank := 1
-		if e.isIface {
+		if e.target.isIface {
 			rank = 0
 		}
 		if rank > bestRank || (rank == bestRank && e.seq > bestSeq) {
@@ -545,7 +539,7 @@ func (r *getterRegistry) resolveFor(concreteType reflect.Type, field string) (*b
 	var resolvers []boundFieldResolver
 	for i := len(r.resolvers) - 1; i >= 0; i-- {
 		e := r.resolvers[i]
-		if matched, needPtr := matchTargetType(e.typ, e.isIface, e.isPtr, e.elemTyp, concreteType, ptrType); matched {
+		if matched, needPtr := e.target.matches(concreteType, ptrType); matched {
 			resolvers = append(resolvers, boundFieldResolver{needPtr: needPtr, invoke: e.invoke})
 		}
 	}

@@ -87,7 +87,7 @@ func TestLazyArrayRecordUpdatesPriorityAndExplainUnderConcurrency(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Compile failed: %v", err)
 	}
-	all := tree.root.(*allOf)
+	all := tree.root.(*logicGroup)
 	var beforeChildren []int
 	for _, c := range all.slice() {
 		beforeChildren = append(beforeChildren, c.priority())
@@ -150,7 +150,7 @@ func TestLazyArrayRecordUpdatesPriorityAndExplainUnderConcurrency(t *testing.T) 
 	}
 }
 
-func childFields(g *allOf) []string {
+func childFields(g *logicGroup) []string {
 	var fields []string
 	for _, c := range g.slice() {
 		if fm, ok := c.(*fieldMatcher); ok {
@@ -169,7 +169,7 @@ func TestLazyArrayRecordResortsCompositeChildren(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compile failed: %v", err)
 	}
-	root := tree.root.(*allOf)
+	root := tree.root.(*logicGroup)
 	if got := strings.Join(childFields(root), ","); got != "tags,age,items" {
 		t.Fatalf("expected initial order tags,age,items, got %s", got)
 	}
@@ -211,7 +211,7 @@ func TestLazyArrayRecordResortsCompositeChildren(t *testing.T) {
 	if err != nil {
 		t.Fatalf("$or Compile failed: %v", err)
 	}
-	orNode := orTree.root.(*anyOf)
+	orNode := orTree.root.(*logicGroup)
 	if f0 := orNode.slice()[0].(*fieldMatcher).field; f0 != "tags" {
 		t.Fatalf("expected initial $or first child tags, got %s", f0)
 	}
@@ -231,7 +231,7 @@ func TestLazyArrayRecordResortsCompositeChildren(t *testing.T) {
 		t.Fatalf("wrapped Compile failed: %v", err)
 	}
 	// Negations compile to notMatcher wrapping the field; lastField unwraps it.
-	wRoot := wrappedTree.root.(*allOf)
+	wRoot := wrappedTree.root.(*logicGroup)
 	lastField := func() string {
 		s := wRoot.slice()
 		m := s[len(s)-1]

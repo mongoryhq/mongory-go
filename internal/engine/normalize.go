@@ -633,12 +633,7 @@ func isListOperator(key string) bool {
 func convertAny(v any, listCtx bool, depth int, opts normOpts, seen map[cycleKey]bool) (any, error) {
 	if opts.conv != nil && v != nil {
 		if t := reflect.TypeOf(v); t.Kind() != reflect.Pointer {
-			if entry, ok := opts.conv.lookupConcrete(t); ok {
-				noConv := opts
-				noConv.conv = nil
-				return convertAny(entry.convertAny(v), listCtx, depth, noConv, seen)
-			}
-			if entry, ok := opts.conv.lookupIface(t); ok {
+			if entry, ok := opts.conv.lookup(t); ok {
 				noConv := opts
 				noConv.conv = nil
 				return convertAny(entry.convertAny(v), listCtx, depth, noConv, seen)
@@ -694,7 +689,7 @@ func convertListElem(e any, depth int, opts normOpts, seen map[cycleKey]bool) (a
 	// Direct list elements inherit depth since the enclosing key already counted +1;
 	// deeper nested arrays/containers increment on entry so [[...]] bombs fail cleanly.
 	nextDepth := depth
-	if isNestedListElem(e) {
+	if isListValue(e) {
 		nextDepth++
 		if err := checkDepthLimit(nextDepth, opts.maxDepth); err != nil {
 			return nil, err
@@ -703,25 +698,18 @@ func convertListElem(e any, depth int, opts normOpts, seen map[cycleKey]bool) (a
 	return convertAny(e, false, nextDepth, opts, seen)
 }
 
-func isNestedListElem(v any) bool {
-	if v == nil {
-		return false
-	}
+func isListValue(v any) bool {
 	if _, ok := v.([]any); ok {
 		return true
 	}
-	rv := reflect.ValueOf(v)
-	for depth := 0; depth < maxPointerDepth && rv.IsValid() && (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface); depth++ {
-		if rv.IsNil() || (rv.Kind() == reflect.Pointer && rv.Type() == regexpType) {
-			return false
-		}
-		rv = rv.Elem()
-	}
-	if !rv.IsValid() {
+	if v == nil {
 		return false
 	}
-	return (rv.Kind() == reflect.Slice && !isKeyValueStruct(rv.Type().Elem())) ||
-		(rv.Kind() == reflect.Array && rv.Type().Elem().Kind() != reflect.Uint8)
+	if _, ok := v.(missingKey); ok {
+		return false
+	}
+	rv, ok := unwrapReflect(reflect.ValueOf(v))
+	return ok && isReflectList(rv)
 }
 
 func convertReflect(rv reflect.Value, listCtx bool, depth int, opts normOpts, seen map[cycleKey]bool) (any, error) {
@@ -749,12 +737,7 @@ func convertReflect(rv reflect.Value, listCtx bool, depth int, opts normOpts, se
 			seen[k] = true
 			pushed = append(pushed, k)
 			if opts.conv != nil {
-				if entry, ok := opts.conv.lookupConcrete(t); ok {
-					noConv := opts
-					noConv.conv = nil
-					return convertAny(entry.convertReflect(rv), listCtx, depth, noConv, seen)
-				}
-				if entry, ok := opts.conv.lookupIface(t); ok {
+				if entry, ok := opts.conv.lookup(t); ok {
 					noConv := opts
 					noConv.conv = nil
 					return convertAny(entry.convertReflect(rv), listCtx, depth, noConv, seen)
@@ -767,13 +750,7 @@ func convertReflect(rv reflect.Value, listCtx bool, depth int, opts normOpts, se
 		return nil, nil
 	}
 	if opts.conv != nil {
-		t := rv.Type()
-		if entry, ok := opts.conv.lookupConcrete(t); ok {
-			noConv := opts
-			noConv.conv = nil
-			return convertAny(entry.convertReflect(rv), listCtx, depth, noConv, seen)
-		}
-		if entry, ok := opts.conv.lookupIface(t); ok {
+		if entry, ok := opts.conv.lookup(rv.Type()); ok {
 			noConv := opts
 			noConv.conv = nil
 			return convertAny(entry.convertReflect(rv), listCtx, depth, noConv, seen)

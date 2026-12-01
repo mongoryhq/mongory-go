@@ -13,7 +13,7 @@ func init() {
 		}
 		flat := make([]matcher, 0, len(children))
 		for _, child := range children {
-			if sub, ok := child.(*allOf); ok {
+			if sub, ok := child.(*logicGroup); ok && sub.isAnd() {
 				flat = append(flat, sub.slice()...)
 				continue
 			}

@@ -242,109 +242,65 @@ func (g *compositeGroup) onPriorityChanged() {
 	}
 }
 
-// allOf matches when every child matches; empty matches anything.
-type allOf struct {
+// logicGroup implements $and (stopOn=false, invert=false), $or (stopOn=true,
+// invert=false), and $nor (stopOn=true, invert=true).
+type logicGroup struct {
 	compositeGroup
+	stopOn bool
+	invert bool
 }
 
-func newAllOf(children []matcher) *allOf {
-	m := &allOf{}
+func newLogicGroup(children []matcher, stopOn, invert bool) *logicGroup {
+	m := &logicGroup{stopOn: stopOn, invert: invert}
 	m.init(children, m)
 	return m
 }
 
-func (m *allOf) match(record any) bool {
+func newAllOf(children []matcher) *logicGroup  { return newLogicGroup(children, false, false) }
+func newAnyOf(children []matcher) *logicGroup  { return newLogicGroup(children, true, false) }
+func newNoneOf(children []matcher) *logicGroup { return newLogicGroup(children, true, true) }
+
+func (m *logicGroup) isAnd() bool { return !m.stopOn && !m.invert }
+
+func (m *logicGroup) match(record any) bool {
 	for _, c := range *m.children.Load() {
-		if !c.match(record) {
-			return false
+		if c.match(record) == m.stopOn {
+			return m.stopOn != m.invert
 		}
 	}
-	return true
+	return !m.stopOn != m.invert
 }
 
-func (m *allOf) matchReflect(rv reflect.Value) bool {
+func (m *logicGroup) matchReflect(rv reflect.Value) bool {
 	for _, c := range *m.children.Load() {
-		if !c.matchReflect(rv) {
-			return false
+		if c.matchReflect(rv) == m.stopOn {
+			return m.stopOn != m.invert
 		}
 	}
-	return true
+	return !m.stopOn != m.invert
 }
 
-func (m *allOf) priority() int  { return 1 + sumPriority(*m.children.Load()) }
-func (m *allOf) meta() nodeMeta { return m.groupMeta("and", "$and", "And", m.priority()) }
-func (m *allOf) traceNode(record any) (bool, TraceNode) {
-	return traceGroupNode(record, m.meta(), m.slice(), false, false)
-}
-
-// anyOf matches when some child matches.
-type anyOf struct {
-	compositeGroup
-}
-
-func newAnyOf(children []matcher) *anyOf {
-	m := &anyOf{}
-	m.init(children, m)
-	return m
-}
-
-func (m *anyOf) match(record any) bool {
-	for _, c := range *m.children.Load() {
-		if c.match(record) {
-			return true
-		}
+func (m *logicGroup) priority() int {
+	base := 1
+	if m.invert {
+		base = 2
 	}
-	return false
+	return base + sumPriority(*m.children.Load())
 }
 
-func (m *anyOf) matchReflect(rv reflect.Value) bool {
-	for _, c := range *m.children.Load() {
-		if c.matchReflect(rv) {
-			return true
-		}
+func (m *logicGroup) meta() nodeMeta {
+	switch {
+	case m.invert:
+		return m.groupMeta("nor", "$nor", "Nor", m.priority())
+	case m.stopOn:
+		return m.groupMeta("or", "$or", "Or", m.priority())
+	default:
+		return m.groupMeta("and", "$and", "And", m.priority())
 	}
-	return false
 }
 
-func (m *anyOf) priority() int  { return 1 + sumPriority(*m.children.Load()) }
-func (m *anyOf) meta() nodeMeta { return m.groupMeta("or", "$or", "Or", m.priority()) }
-func (m *anyOf) traceNode(record any) (bool, TraceNode) {
-	return traceGroupNode(record, m.meta(), m.slice(), true, false)
-}
-
-// noneOf matches when no child matches; empty matches anything.
-type noneOf struct {
-	compositeGroup
-}
-
-func newNoneOf(children []matcher) *noneOf {
-	m := &noneOf{}
-	m.init(children, m)
-	return m
-}
-
-func (m *noneOf) match(record any) bool {
-	for _, c := range *m.children.Load() {
-		if c.match(record) {
-			return false
-		}
-	}
-	return true
-}
-
-func (m *noneOf) matchReflect(rv reflect.Value) bool {
-	for _, c := range *m.children.Load() {
-		if c.matchReflect(rv) {
-			return false
-		}
-	}
-	return true
-}
-
-func (m *noneOf) priority() int  { return 2 + sumPriority(*m.children.Load()) }
-func (m *noneOf) meta() nodeMeta { return m.groupMeta("nor", "$nor", "Nor", m.priority()) }
-func (m *noneOf) traceNode(record any) (bool, TraceNode) {
-	return traceGroupNode(record, m.meta(), m.slice(), true, true)
+func (m *logicGroup) traceNode(record any) (bool, TraceNode) {
+	return traceGroupNode(record, m.meta(), m.slice(), m.stopOn, m.invert)
 }
 
 func sumPriority(ms []matcher) int {
@@ -367,50 +323,38 @@ func buildHashCondition(ctx *compileCtx, condition map[string]any) (matcher, err
 	children := make([]matcher, 0, len(condition))
 	rawCount := 0
 	for _, key := range sortedKeys(condition) {
-		var (
-			child matcher
-			err   error
-		)
 		customOp, isCustom := ctx.customOp(key)
 		build, isOperator := operators[key]
-		switch {
-		case isCustom:
-			var prev int
-			if prev, err = ctx.enter(); err == nil {
-				child, err = buildCustomOp(ctx, key, customOp, condition[key])
-				ctx.leave(prev)
-			}
-		case key == "$options":
+		if !isCustom && key == "$options" {
 			if _, ok := condition["$regex"]; ok {
 				continue
 			}
-			err = invalidCondition("$options needs a sibling $regex")
-		case key == "$regex":
-			var prev int
-			if prev, err = ctx.enter(); err == nil {
-				child, err = buildRegex(ctx, condition[key], condition["$options"])
-				ctx.leave(prev)
-			}
-		case isOperator:
-			var prev int
-			if prev, err = ctx.enter(); err == nil {
-				child, err = build(ctx, condition[key])
-				ctx.leave(prev)
-			}
-		case strings.HasPrefix(key, "$"):
-			err = invalidCondition("unknown operator %s", key)
-		default:
-			var prev int
-			if prev, err = ctx.enter(); err == nil {
-				child, err = buildField(ctx, key, condition[key])
-				ctx.leave(prev)
-			}
+			return nil, invalidCondition("$options needs a sibling $regex")
 		}
+		if !isCustom && !isOperator && strings.HasPrefix(key, "$") {
+			return nil, invalidCondition("unknown operator %s", key)
+		}
+		prev, err := ctx.enter()
+		if err != nil {
+			return nil, err
+		}
+		var child matcher
+		switch {
+		case isCustom:
+			child, err = buildCustomOp(ctx, key, customOp, condition[key])
+		case key == "$regex":
+			child, err = buildRegex(ctx, condition[key], condition["$options"])
+		case isOperator:
+			child, err = build(ctx, condition[key])
+		default:
+			child, err = buildField(ctx, key, condition[key])
+		}
+		ctx.leave(prev)
 		if err != nil {
 			return nil, err
 		}
 		rawCount++
-		if sub, ok := child.(*allOf); ok {
+		if sub, ok := child.(*logicGroup); ok && sub.isAnd() {
 			children = append(children, sub.slice()...)
 			continue
 		}
