@@ -697,13 +697,14 @@ func (nullMatcher) match(record any) bool {
 	}
 	if arr, ok := record.([]any); ok {
 		for _, e := range arr {
-			if e == nil {
-				return true
-			}
-			if _, ok := normalizeFast(e); !ok {
-				if _, ok := unwrapReflect(reflect.ValueOf(e)); !ok {
+			if nv, ok := normalizeFast(e); ok {
+				if nv == nil {
 					return true
 				}
+				continue
+			}
+			if _, ok := unwrapReflect(reflect.ValueOf(e)); !ok {
+				return true
 			}
 		}
 	}

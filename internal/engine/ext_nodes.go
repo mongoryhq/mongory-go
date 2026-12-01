@@ -100,6 +100,19 @@ func (m *extFieldMatcher) evalLiteral(val any) bool {
 }
 
 func (m *extFieldMatcher) match(record any) bool {
+	if m.getters != nil && record != nil && record != missing {
+		if rv, ok := unwrapReflect(reflect.ValueOf(record)); ok {
+			slot, _ := m.resolveExtSlot(rv.Type())
+			if slot.getter != nil {
+				return m.evalLiteral(slot.getter.invoke(rv, slot.getter.needPtr))
+			}
+			for _, r := range slot.resolvers {
+				if val, ok := r.invoke(rv, r.needPtr, m.field); ok {
+					return m.evalLiteral(val)
+				}
+			}
+		}
+	}
 	value, ok := m.extract(record)
 	if !ok {
 		if m.shouldPropagateMissing() {

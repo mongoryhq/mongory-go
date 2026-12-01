@@ -58,10 +58,14 @@ func (m nullConvMatcher) match(record any) bool {
 				}
 				continue
 			}
-			if _, ok := normalizeFast(e); !ok {
-				if _, ok := unwrapReflect(reflect.ValueOf(e)); !ok {
+			if nv, ok := normalizeFast(e); ok {
+				if nv == nil {
 					return true
 				}
+				continue
+			}
+			if _, ok := unwrapReflect(reflect.ValueOf(e)); !ok {
+				return true
 			}
 		}
 	}
