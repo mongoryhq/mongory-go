@@ -101,12 +101,8 @@ func (m *notMatcher) hasFieldHook(rv reflect.Value) bool {
 	if getter != nil {
 		return true
 	}
-	for _, r := range resolvers {
-		if _, ok := r.invoke(rv, r.needPtr, m.field); ok {
-			return true
-		}
-	}
-	return false
+	_, ok := (&fieldSlot{resolvers: resolvers}).invokeHook(rv, m.field)
+	return ok
 }
 
 func (m *notMatcher) isDocument(record any) bool {
