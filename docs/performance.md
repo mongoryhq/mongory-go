@@ -46,4 +46,32 @@ Measured against `github.com/256dpi/lungo/mongokit` (`v0.4.0`) and `github.com/S
 
 *(Note: `lungo/mongokit` requires BSON `primitive.Regex` for regex queries; `connor` uses `$ge` instead of `$gte`, nested maps instead of dot-paths, and does not support array `$in` intersection or `$regex`.)*
 
+## Code Footprint & Runtime Memory
+
+Measured on Apple M3 (`macOS arm64`):
+
+### 1. Code Size & Dependencies (Non-Empty Production Go LOC)
+
+| Library | Files | Non-Empty LOC | Size (gzip) | Runtime Dependencies | Scope |
+|---|---:|---:|---:|---|---|
+| **`mongory-go`** | 20 | **5,126** | `142.2 KB` (`33.8 KB`) | **0 external deps** | Full spec + struct/map fast-path + `explain`/`trace` |
+| `connor` (`v1.0.2`) | 16 | 543 | `12.8 KB` (`2.6 KB`) | 0 external deps | Minimal operators (no `$regex`, dot-path, array `$in`) |
+| `lungo` (`v0.4.0`) | 13 / 29 / 49 | 2,911 / **5,630** / 11,361 | `76.3` / `145.1` / `303.5 KB` | `mongo-driver`, `shopspring/decimal`, `tidwall/btree` | `mongokit` / `mongokit+bsonkit` / full module |
+
+### 2. Match-Time Allocations (`go test -benchmem`, 10,000 records/op)
+
+| Case | `mongory-go` | `lungo/mongokit` | `connor` |
+|---|---:|---:|---:|
+| `simple` | **`0 B/op` (`0 allocs/op`)** | `240,000 B/op` (`10,000 allocs/op`) | `160,000 B/op` (`10,000 allocs/op`) |
+| `or` | **`0 B/op` (`0 allocs/op`)** | `380,641 B/op` (`15,860 allocs/op`) | `253,760 B/op` (`15,860 allocs/op`) |
+| `nested_and` | **`0 B/op` (`0 allocs/op`)** | `296,592 B/op` (`12,358 allocs/op`) | `338,709 B/op` (`21,169 allocs/op`) |
+| `in_array_field` | **`0 B/op` (`0 allocs/op`)** | `240,000 B/op` (`10,000 allocs/op`) | *(not supported)* |
+| `large_in_500` | **`0 B/op` (`0 allocs/op`)** | `240,000 B/op` (`10,000 allocs/op`) | `160,000 B/op` (`10,000 allocs/op`) |
+| `regex` | **`0 B/op` (`0 allocs/op`)** | `240,000 B/op` (`10,000 allocs/op`) | *(not supported)* |
+
+### 3. Compiled Retained Heap & Dataset Conversion Cost
+
+- **Compiled Matcher Retained Heap** (`1,000` retained): `mongory-go` uses `640 B` (`simple`), `1,808 B` (`nested_and`), and `36,288 B` (`large_in_500`, pre-built O(1) hash map + typed slices). `lungo` stores an uncompiled `bsonkit.Doc` filter (`111 B` / `175 B` / `8,319 B`); `connor` interprets raw `map[string]any` (`0 B` compiled state).
+- **Dataset Conversion Overhead (`10,000` records)**: Evaluating `mongory.M[10,000]` directly occupies `7,891.5 KiB` (`808.1 B/rec`) with zero conversion. Converting existing maps to `bsonkit.Doc[10,000]` for `lungo/mongokit` adds **`+2,894.7 KiB` (`+296.4 B/rec`)**.
+
 > For cross-language benchmarks (`mongory-core`, `mongory-js`, `mongory-rb`, `mongory-py`), see [Mongory Central](https://mongoryhq.github.io/mongory-central/#benchmarks).
