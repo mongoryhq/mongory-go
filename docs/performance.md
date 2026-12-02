@@ -74,4 +74,4 @@ Measured on Apple M3 (`macOS arm64`):
 - **Compiled Matcher Retained Heap** (`1,000` retained): `mongory-go` uses `640 B` (`simple`), `1,808 B` (`nested_and`), and `36,288 B` (`large_in_500`, pre-built O(1) hash map + typed slices). `lungo` stores an uncompiled `bsonkit.Doc` filter (`111 B` / `175 B` / `8,319 B`); `connor` interprets raw `map[string]any` (`0 B` compiled state).
 - **Dataset Conversion Overhead (`10,000` records)**: Evaluating `mongory.M[10,000]` directly occupies `7,891.5 KiB` (`808.1 B/rec`) with zero conversion. Converting existing maps to `bsonkit.Doc[10,000]` for `lungo/mongokit` adds **`+2,894.7 KiB` (`+296.4 B/rec`)**.
 
-> For cross-language benchmarks (`mongory-core`, `mongory-js`, `mongory-rb`, `mongory-py`), see [Mongory Central](https://mongoryhq.github.io/mongory-central/#benchmarks).
+> For cross-language benchmarks (`mongory-core`, `mongory-js`, `mongory-rb`, `mongory-py`), see [Mongory Central](https://mongoryhq.github.io/mongory-central/?ref=mongory-go-perf#benchmarks).
