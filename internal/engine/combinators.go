@@ -1,3 +1,5 @@
+// Layer: public combinators — query-document `And` and `Or` builders
+
 package engine
 
 import (
@@ -218,38 +220,4 @@ func mergeNewMaps(a, b map[string]any) map[string]any {
 	maps.Copy(out, a)
 	maps.Copy(out, b)
 	return out
-}
-
-// mergeExpandedNode merges src (a single dotted-path expansion tree) into dst
-// during condition normalization. Non-colliding sub-objects merge recursively;
-// leaf collisions return the non-merged residual branch so the caller appends
-// it as an explicit $and clause instead of silently overwriting.
-func mergeExpandedNode(dst, src map[string]any) map[string]any {
-	var residual map[string]any
-	for k, sv := range src {
-		dv, exists := dst[k]
-		if !exists {
-			dst[k] = sv
-			continue
-		}
-		if reflect.DeepEqual(dv, sv) {
-			continue
-		}
-		dm, dok := dv.(map[string]any)
-		sm, sok := sv.(map[string]any)
-		if dok && sok {
-			if subResidual := mergeExpandedNode(dm, sm); len(subResidual) > 0 {
-				if residual == nil {
-					residual = make(map[string]any)
-				}
-				residual[k] = subResidual
-			}
-			continue
-		}
-		if residual == nil {
-			residual = make(map[string]any)
-		}
-		residual[k] = sv
-	}
-	return residual
 }
