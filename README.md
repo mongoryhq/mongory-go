@@ -65,11 +65,11 @@ func main() {
 
 	matched := mongory.Filter(users, m) // []User{Ann, Bob}
 	first, ok := mongory.Find(users, adults)
-	fmt.Println(len(matched), first.Name, ok, adults.Match(users[1]))
+	fmt.Println(len(matched), first.Name, ok, adults.Match(&users[1]))
 }
 ```
 
-One-shot matching is also available via `ok, err := mongory.Match(cond, record)`, and compile-time checked operator constants are available via `github.com/mongoryhq/mongory-go/op` (`op.Gte`, `op.In`, `op.Or`, `op.Regex`, etc.).
+Rules stored as raw JSON can be compiled directly with `mongory.CompileJSON(rawBytes)` (which preserves exact 64-bit integers via `json.Decoder.UseNumber`). One-shot matching is available via `ok, err := mongory.Match(cond, record)`, and compile-time checked operator constants live in `github.com/mongoryhq/mongory-go/op` (`op.Gte`, `op.In`, `op.Or`, `op.Nor`, `op.Regex`, etc.). Note: pass `&structVal` to single-record `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices).
 
 ## Why Mongory? (and When Not to Use It)
 
@@ -92,7 +92,7 @@ Measured on Apple M3 (macOS arm64, `10,000` records per op; full Plain Go & peer
 
 ## Debugging with `Explain`, `Trace`, `ExplainTree`, and `TraceTree`
 
-`Explain()`, `Trace(record)`, `ExplainTree()`, and `TraceTree(record)` are pure, non-mutating, and safe to call concurrently with `Match`. The `*Tree` variants return JSON-serializable `*ExplainNode` / `*TraceNode` structs (`Kind`, `Status`, `Label`, `Priority`, `Operator`, `Field`, `Index`, `SkippedCount`, `ValueText`, `Value`, `Exists`, `Children`):
+`Explain()`, `Trace(record)`, `ExplainTree()`, and `TraceTree(record)` are safe to call concurrently with `Match` (the first slice record seen on a field lazily specializes implicit array matching and updates `Explain()` priority in a race-free way). The `*Tree` variants return JSON-serializable `*ExplainNode` / `*TraceNode` structs (`Kind`, `Status`, `Label`, `Priority`, `Order`, `Operator`, `Field`, `Index`, `SkippedCount`, `ValueText`, `Value`, `Exists`, `Detail`, `Children`):
 
 ```go
 fmt.Print(m.Explain())
@@ -137,7 +137,8 @@ var DomainOptions = mongory.WithOptions(
 
 cond := mongory.And(
 	mongory.M{"merchant_id": merchantID},
-	mongory.M{"min_price": mongory.M{"$gte": 100, "$moneyGte": targetMoney}},
+	mongory.M{"minor_units": mongory.M{"$gte": 100}},
+	mongory.M{"min_price": mongory.M{"$moneyGte": targetMoney}},
 )
 m := mongory.MustCompile(cond, DomainOptions)
 top10 := mongory.FilterLimit(records, m, 10)
@@ -167,7 +168,7 @@ m := mongory.MustCompile(mongory.M{
 
 - **Conditions & Records**: Accepts `mongory.M`, `map[string]any`, `bson.M`/`bson.D`, structs or struct pointers, slices, or scalars. Dot paths (`"address.city"`), escaped dots (`"a\\.b"`), array indexes (`"tags.0"`, `"tags.-1"`), and MongoDB implicit array matching apply. `ObjectID` (`[N]byte`) and `DateTime` (`Time() time.Time`) work without importing a BSON driver.
 - **Struct field keys**: Resolve tags in priority order (`mongory` > `bson` > `json` > bare tag), falling back to the exact Go field name (no lowercasing). `,inline` struct/map fields are flattened.
-- **Operators (17)**: `$eq $ne $gt $gte $lt $lte $in $nin $exists $present $and $or $not $elemMatch $every $size $regex` (`$options`: `i`, `m`, `s`). Unknown `$` operators fail fast at `Compile` time.
+- **Operators (18)**: `$eq $ne $gt $gte $lt $lte $in $nin $exists $present $and $or $nor $not $elemMatch $every $size $regex` (`$options`: `i`, `m`, `s`). Unknown `$` operators fail fast at `Compile` time.
 - **Differences from MongoDB**: Mongory is MongoDB-style, not MongoDB-compatible. A nested object condition matches a subset of fields (use `$eq` for an exact document), several comparisons on one array field must hold for the same element, and negative indexes count from the end of an array. `$every`, `$present`, field-level `$and`/`$or`/`$nor`, and `$size` with operators are Mongory extensions. Full list with examples: [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md). `$regex` uses Go RE2 within the cross-engine `i`/`m`/`s` subset.
 
 ```bash

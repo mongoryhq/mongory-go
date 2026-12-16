@@ -13,6 +13,11 @@
 package mongory
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+
 	"github.com/mongoryhq/mongory-go/internal/engine"
 	"github.com/mongoryhq/mongory-go/trace"
 )
@@ -161,15 +166,44 @@ func Compile(condition any, opts ...Option) (*Matcher, error) {
 	return &Matcher{tree: tree}, nil
 }
 
-// MustCompile is like Compile but panics on an invalid condition. It is meant
-// for package-level or constant conditions fixed in source code, where a bad
-// filter is a programmer bug that should fail at startup:
+// MustCompile is like Compile but panics on an invalid condition or option
+// (ErrInvalidCondition / ErrInvalidOption). It is meant for package-level or
+// constant conditions fixed in source code, where a bad filter is a programmer
+// bug that should fail at startup:
 //
 //	var activeUsers = mongory.MustCompile(mongory.M{"status": "active"})
 //
 // Never pass untrusted or runtime input to MustCompile; use Compile instead.
 func MustCompile(condition any, opts ...Option) *Matcher {
 	m, err := Compile(condition, opts...)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// CompileJSON decodes a single JSON condition document using [json.Decoder.UseNumber]
+// (preserving exact 64-bit integer precision beyond 2^53) and compiles it into a
+// reusable, concurrent-safe *Matcher. Malformed JSON or trailing tokens fail with
+// an error wrapping [ErrInvalidCondition].
+func CompileJSON(raw []byte, opts ...Option) (*Matcher, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var cond any
+	if err := dec.Decode(&cond); err != nil {
+		return nil, fmt.Errorf("%w: invalid JSON: %v", ErrInvalidCondition, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("%w: invalid JSON: unexpected trailing data", ErrInvalidCondition)
+	}
+	return Compile(cond, opts...)
+}
+
+// MustCompileJSON is like [CompileJSON] but panics on an invalid JSON condition
+// or option. Never pass untrusted input to MustCompileJSON.
+func MustCompileJSON(raw []byte, opts ...Option) *Matcher {
+	m, err := CompileJSON(raw, opts...)
 	if err != nil {
 		panic(err)
 	}

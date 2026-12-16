@@ -99,7 +99,7 @@ func (m *arrayElemMatcher) matchReflect(rv reflect.Value) bool {
 func (m *arrayElemMatcher) priority() int { return 8 + 2*m.inner.priority() }
 func (m *arrayElemMatcher) meta() nodeMeta {
 	if m.stopOn {
-		return nodeMeta{kind: "elem_match", label: "ElemMatch", operator: "$elemMatch", priority: m.priority()}
+		return nodeMeta{kind: "elemMatch", label: "ElemMatch", operator: "$elemMatch", priority: m.priority()}
 	}
 	return nodeMeta{kind: "every", label: "Every", operator: "$every", priority: m.priority()}
 }

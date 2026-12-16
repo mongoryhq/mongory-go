@@ -47,7 +47,8 @@ func (m *Matcher) String() string {
 
 // TraceTree evaluates record against the compiled condition and returns both
 // the match outcome and a JSON-serializable per-node evaluation tree.
-// TraceTree does not mutate m and is safe to call concurrently with Match.
+// TraceTree is safe to call concurrently with Match (first encounter with an
+// array/slice field lazily specializes implicit array matching in a race-free way).
 func (m *Matcher) TraceTree(record any) (bool, *TraceNode) {
 	if m == nil || m.tree == nil {
 		return false, nil
@@ -57,7 +58,7 @@ func (m *Matcher) TraceTree(record any) (bool, *TraceNode) {
 
 // Trace evaluates record against the compiled condition and returns both the
 // match outcome and a human-readable per-node evaluation trace.
-// Trace does not mutate m and is safe to call concurrently with Match.
+// Trace is safe to call concurrently with Match.
 func (m *Matcher) Trace(record any) (bool, string) {
 	if m == nil || m.tree == nil {
 		return false, ""

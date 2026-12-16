@@ -95,7 +95,7 @@ func explainChildrenOf(m matcher) []matcher {
 
 // arrayRecordFailMeta describes a literal whose array-record matcher could not be built.
 func arrayRecordFailMeta(priority int) nodeMeta {
-	return nodeMeta{kind: "array_record", label: "ArrayRecord", priority: priority}
+	return nodeMeta{kind: "arrayRecord", label: "ArrayRecord", priority: priority}
 }
 
 func explainOf(m matcher) ExplainNode {

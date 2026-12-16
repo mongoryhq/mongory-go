@@ -2,7 +2,9 @@ package mongory_test
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 
@@ -71,7 +73,7 @@ func TestExplainTreeAndTraceTree(t *testing.T) {
 		}
 		skip := tree.Children[1]
 		if skip.Kind != "skip" || skip.Status != mongory.TraceSkip || skip.SkippedCount != 1 {
-			t.Fatalf("expected skip node with skipped_count=1, got %#v", skip)
+			t.Fatalf("expected skip node with skippedCount=1, got %#v", skip)
 		}
 	})
 
@@ -158,4 +160,66 @@ func TestExplainTreeAndTraceTree(t *testing.T) {
 		}
 		wg.Wait()
 	})
+
+	t.Run("TraceTree JSON uses camelCase tags and kind", func(t *testing.T) {
+		m := mongory.MustCompile(mongory.M{
+			"status": "active",
+			"items":  mongory.M{"$elemMatch": mongory.M{"qty": mongory.M{"$gte": 2}}},
+		})
+		_, tree := m.TraceTree(mongory.M{"status": "inactive", "items": mongory.A{mongory.M{"qty": 3}}})
+		raw, err := json.Marshal(tree)
+		if err != nil {
+			t.Fatalf("json.Marshal failed: %v", err)
+		}
+		s := string(raw)
+		for _, want := range []string{`"valueText":`, `"skippedCount":`, `"status":"fail"`, `"status":"skip"`} {
+			if !strings.Contains(s, want) {
+				t.Fatalf("expected JSON to contain %s, got: %s", want, s)
+			}
+		}
+		expRaw, err := json.Marshal(m.ExplainTree())
+		if err != nil {
+			t.Fatalf("json.Marshal ExplainTree failed: %v", err)
+		}
+		if !strings.Contains(string(expRaw), `"kind":"elemMatch"`) {
+			t.Fatalf("expected camelCase elemMatch kind, got: %s", expRaw)
+		}
+	})
+}
+
+func TestCompileJSON(t *testing.T) {
+	// Exact int64 precision beyond 2^53 is preserved via json.Decoder.UseNumber.
+	m, err := mongory.CompileJSON([]byte(`{"id": 9007199254740993, "age": {"$gte": 18}}`))
+	if err != nil {
+		t.Fatalf("CompileJSON failed: %v", err)
+	}
+	if !m.Match(mongory.M{"id": int64(9007199254740993), "age": 20}) {
+		t.Fatal("expected exact int64 match")
+	}
+	if m.Match(mongory.M{"id": int64(9007199254740992), "age": 20}) {
+		t.Fatal("int64 precision was lost during CompileJSON")
+	}
+
+	// null compiles as match-all, options are forwarded.
+	nullM := mongory.MustCompileJSON([]byte(`null`))
+	if !nullM.Match(mongory.M{"anything": 1}) {
+		t.Fatal("expected null JSON condition to match all")
+	}
+
+	// Malformed JSON and trailing tokens fail with ErrInvalidCondition.
+	for _, bad := range []string{`{`, ``, `{"a":1} {"b":2}`, `[1,2]`} {
+		if _, err := mongory.CompileJSON([]byte(bad)); !errors.Is(err, mongory.ErrInvalidCondition) {
+			t.Fatalf("CompileJSON(%q) err = %v, want ErrInvalidCondition", bad, err)
+		}
+	}
+
+	// MustCompileJSON panics on invalid JSON.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected MustCompileJSON to panic on bad JSON")
+			}
+		}()
+		mongory.MustCompileJSON([]byte(`{bad}`))
+	}()
 }
