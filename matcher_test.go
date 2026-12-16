@@ -950,3 +950,130 @@ func TestLargeInLookup(t *testing.T) {
 		}
 	})
 }
+
+func TestNorNotCombinators(t *testing.T) {
+	banned := M{"role": "banned"}
+	bot := M{"role": "bot"}
+
+	qNor := mongory.Nor(nil, banned, M{"$or": A{bot, banned}})
+	mNor := mongory.MustCompile(qNor)
+	if !mNor.Match(M{"role": "member"}) {
+		t.Fatal("Nor should match member")
+	}
+	if mNor.Match(M{"role": "banned"}) || mNor.Match(M{"role": "bot"}) {
+		t.Fatal("Nor should reject banned and bot")
+	}
+
+	// Empty Nor matches everything; explicit empty M{} absorbs to match-nothing
+	if !mongory.MustCompile(mongory.Nor()).Match(M{"x": 1}) {
+		t.Fatal("Nor() should match everything")
+	}
+	if !mongory.MustCompile(mongory.Nor(nil)).Match(M{"x": 1}) {
+		t.Fatal("Nor(nil) should match everything")
+	}
+	if mongory.MustCompile(mongory.Nor(banned, M{})).Match(M{"role": "member"}) {
+		t.Fatal("Nor with explicit M{} should match nothing")
+	}
+
+	// Not clones without mutating caller map
+	active := M{"active": true}
+	qNot := mongory.Not(active)
+	active["active"] = false
+	mNot := mongory.MustCompile(qNot)
+	if !mNot.Match(M{"active": false}) || mNot.Match(M{"active": true}) {
+		t.Fatal("Not should negate original condition without mutation")
+	}
+	if mongory.MustCompile(mongory.Not(nil)).Match(M{"active": true}) {
+		t.Fatal("Not(nil) should match nothing")
+	}
+	if mongory.MustCompile(mongory.Not(M{})).Match(M{"active": true}) {
+		t.Fatal("Not(M{}) should match nothing")
+	}
+}
+
+func TestFilterIntoAndFilterSeq(t *testing.T) {
+	m := mongory.MustCompile(M{"age": M{"$gte": 18}})
+
+	people := []person{
+		{Name: "Ann", Age: 30},
+		{Name: "Kid", Age: 12},
+		{Name: "Bob", Age: 25},
+		{Name: "Cid", Age: 40},
+	}
+	docs := []M{
+		{"age": 30},
+		{"age": 12},
+		{"age": 25},
+	}
+
+	// FilterInto reuses caller buffer for structs and maps
+	buf := make([]person, 0, len(people))
+	gotPeople := mongory.FilterInto(buf[:0], people, m)
+	if len(gotPeople) != 3 || gotPeople[0].Name != "Ann" || gotPeople[1].Name != "Bob" || gotPeople[2].Name != "Cid" {
+		t.Fatalf("FilterInto(structs) = %+v", gotPeople)
+	}
+	docBuf := make([]M, 0, len(docs))
+	gotDocs := mongory.FilterInto(docBuf[:0], docs, m)
+	if len(gotDocs) != 2 || gotDocs[0]["age"] != 30 || gotDocs[1]["age"] != 25 {
+		t.Fatalf("FilterInto(maps) = %+v", gotDocs)
+	}
+	// Nil matcher returns dst unchanged
+	seed := []person{{Name: "Seed", Age: 1}}
+	if out := mongory.FilterInto(seed, people, nil); len(out) != 1 || out[0].Name != "Seed" {
+		t.Fatalf("FilterInto(nil matcher) = %+v", out)
+	}
+
+	// FilterSeq yields matches lazily and supports early break
+	var seqNames []string
+	for p := range mongory.FilterSeq(people, m) {
+		seqNames = append(seqNames, p.Name)
+		if len(seqNames) == 2 {
+			break
+		}
+	}
+	if len(seqNames) != 2 || seqNames[0] != "Ann" || seqNames[1] != "Bob" {
+		t.Fatalf("FilterSeq(structs early break) = %v", seqNames)
+	}
+
+	var seqAges []int
+	for d := range mongory.FilterSeq(docs, m) {
+		seqAges = append(seqAges, d["age"].(int))
+		if len(seqAges) == 1 {
+			break
+		}
+	}
+	if len(seqAges) != 1 || seqAges[0] != 30 {
+		t.Fatalf("FilterSeq(maps early break) = %v", seqAges)
+	}
+
+	// FilterSeq completes full iteration and handles nil matcher
+	full := 0
+	for range mongory.FilterSeq(people, m) {
+		full++
+	}
+	if full != 3 {
+		t.Fatalf("FilterSeq(structs full) = %d, want 3", full)
+	}
+	fullDocs := 0
+	for range mongory.FilterSeq(docs, m) {
+		fullDocs++
+	}
+	if fullDocs != 2 {
+		t.Fatalf("FilterSeq(maps full) = %d, want 2", fullDocs)
+	}
+	nilCount := 0
+	for range mongory.FilterSeq(people, nil) {
+		nilCount++
+	}
+	if nilCount != 0 {
+		t.Fatalf("FilterSeq(nil matcher) yielded %d items", nilCount)
+	}
+
+	// Zero-allocation check for FilterInto with preallocated buffer
+	allocs := testing.AllocsPerRun(100, func() {
+		buf = mongory.FilterInto(buf[:0], people, m)
+	})
+	if allocs > 0 {
+		t.Fatalf("FilterInto(structs) allocated %.1f allocs/op, want 0", allocs)
+	}
+}

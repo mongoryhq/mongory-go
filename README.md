@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/mongoryhq/mongory-go)](https://github.com/mongoryhq/mongory-go/releases)
 [![CI](https://github.com/mongoryhq/mongory-go/actions/workflows/ci.yml/badge.svg)](https://github.com/mongoryhq/mongory-go/actions/workflows/ci.yml)
 [![mongory-spec](https://github.com/mongoryhq/mongory-go/actions/workflows/spec-conformance.yml/badge.svg)](https://github.com/mongoryhq/mongory-go/actions/workflows/spec-conformance.yml)
-![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8)
+![Go](https://img.shields.io/badge/Go-1.23%2B-00ADD8)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Zero-dependency, pure Go in-memory MongoDB-style query and rule engine** with `0 allocs/op` map/struct hot paths, built-in `Explain` / `Trace` debugging, and cross-language parity via [`mongory-spec`](https://github.com/mongoryhq/mongory-spec).
@@ -21,7 +21,7 @@
 go get github.com/mongoryhq/mongory-go
 ```
 
-Requires Go `1.22+` (pure Go, zero external dependencies, no CGO).
+Requires Go `1.23+` (pure Go, zero external dependencies, no CGO).
 
 ## Quick Start
 
@@ -120,7 +120,7 @@ data, _ := json.MarshalIndent(tree, "", "  ")
 
 ## Composing & Extending per Compile
 
-Use `WithOptions` for reusable option presets (no global mutable state), `And`/`Or` + `FilterLimit` for dynamic queries, and `ErrInvalidOption` vs `ErrInvalidCondition` to separate setup errors from untrusted user filters:
+Use `WithOptions` for reusable option presets (no global mutable state), `And`/`Or`/`Nor`/`Not` + `FilterLimit`/`FilterInto`/`FilterSeq` for dynamic queries, and `ErrInvalidOption` vs `ErrInvalidCondition` to separate setup errors from untrusted user filters:
 
 ```go
 var DomainOptions = mongory.WithOptions(

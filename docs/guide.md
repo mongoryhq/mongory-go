@@ -27,11 +27,13 @@ ok := m.Match(&record) // pass *Struct to avoid interface boxing allocations
 All slice helpers are generic over `S ~[]T` and avoid boxing allocations when `T` is a struct type:
 
 ```go
-matched := mongory.Filter(users, m)          // []User
-top10 := mongory.FilterLimit(users, m, 10)   // stops after 10 matches
-first, found := mongory.Find(users, m)       // (User, bool)
-hasAny := mongory.Any(users, m)              // bool
-total := mongory.Count(users, m)             // int (0 allocs/op)
+matched := mongory.Filter(users, m)                 // []User
+top10 := mongory.FilterLimit(users, m, 10)          // stops after 10 matches
+buf = mongory.FilterInto(buf[:0], users, m)         // reuses dst buffer (0 allocs/op)
+for u := range mongory.FilterSeq(users, m) { ... }  // lazy Go 1.23+ iter.Seq[User]
+first, found := mongory.Find(users, m)              // (User, bool)
+hasAny := mongory.Any(users, m)                     // bool
+total := mongory.Count(users, m)                    // int (0 allocs/op)
 ```
 
 ## Struct Tags & Record Types
@@ -83,10 +85,12 @@ var DomainOptions = mongory.WithOptions(
 
 ## Combinators & `mongory-go/op`
 
-`mongory.And` and `mongory.Or` compose `mongory.M` documents without mutating inputs:
+`mongory.And`, `mongory.Or`, `mongory.Nor`, and `mongory.Not` compose `mongory.M` documents without mutating inputs:
 
 - `And` skips `nil` and empty `M{}` entries, flattens nested `$and`, merges non-conflicting operator maps, and preserves key conflicts inside `$and`.
 - `Or` skips `nil` branches, absorbs explicit empty `M{}` to match-all `M{}`, and returns fail-closed `M{"$or": A{}}` when no non-nil branches remain.
+- `Nor` skips `nil` branches, flattens nested `$or`, absorbs explicit empty `M{}` to `M{"$nor": A{M{}}}` (match-nothing), and returns `M{"$nor": A{}}` (match-all) when empty.
+- `Not` clones and wraps a condition in `M{"$not": ...}` (`nil` / `M{}` → `M{"$not": M{}}`).
 
 ```go
 import (
@@ -100,6 +104,8 @@ cond := mongory.And(
 		mongory.M{"role": mongory.M{op.In: mongory.A{"admin", "editor"}}},
 		mongory.M{"age": mongory.M{op.Gte: 21}},
 	),
+	mongory.Nor(mongory.M{"status": "banned"}, mongory.M{"status": "bot"}),
+	mongory.Not(mongory.M{"archived": true}),
 )
 m := mongory.MustCompile(cond)
 ```

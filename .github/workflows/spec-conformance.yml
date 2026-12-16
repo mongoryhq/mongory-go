@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            go-version: '1.22'
+            go-version: '1.23'
           - os: ubuntu-latest
             go-version: '1.26'
           - os: macos-15

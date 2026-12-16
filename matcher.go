@@ -1,6 +1,7 @@
 package mongory
 
 import (
+	"iter"
 	"reflect"
 
 	"github.com/mongoryhq/mongory-go/internal/engine"
@@ -106,6 +107,53 @@ func FilterLimit[S ~[]E, E any](records S, m *Matcher, limit int) S {
 		}
 	}
 	return out
+}
+
+// FilterInto appends every record in records that matches m onto dst, preserving
+// order, and returns the extended slice. Pass dst[:0] to reuse a caller-owned
+// backing array with zero heap allocations. The input slice is not modified.
+func FilterInto[S ~[]E, E any](dst S, records S, m *Matcher) S {
+	if m == nil || m.tree == nil {
+		return dst
+	}
+	if isStructElem[E]() {
+		for i := range records {
+			if m.Match(&records[i]) {
+				dst = append(dst, records[i])
+			}
+		}
+		return dst
+	}
+	for _, r := range records {
+		if m.Match(r) {
+			dst = append(dst, r)
+		}
+	}
+	return dst
+}
+
+// FilterSeq returns a lazy Go 1.23+ iterator yielding every record in records
+// that matches m in order. Iteration stops immediately when the caller breaks
+// out of the range loop, avoiding intermediate slice allocations.
+func FilterSeq[S ~[]E, E any](records S, m *Matcher) iter.Seq[E] {
+	return func(yield func(E) bool) {
+		if m == nil || m.tree == nil {
+			return
+		}
+		if isStructElem[E]() {
+			for i := range records {
+				if m.Match(&records[i]) && !yield(records[i]) {
+					return
+				}
+			}
+			return
+		}
+		for _, r := range records {
+			if m.Match(r) && !yield(r) {
+				return
+			}
+		}
+	}
 }
 
 // Find returns the first record in records that matches m and reports whether

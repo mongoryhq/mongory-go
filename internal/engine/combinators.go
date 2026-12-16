@@ -81,6 +81,34 @@ func Or(conds ...map[string]any) map[string]any {
 	return map[string]any{"$or": out}
 }
 
+// Nor combines multiple query maps into a normalized $nor (none-of) document.
+// Nil arguments are skipped as omitted branches, nested $or lists are flattened
+// (!(A || (B || C)) == !(A || B || C)) and deduplicated, and an explicit empty
+// map M{} absorbs the result to M{"$nor": []any{M{}}} (matches nothing). When
+// no non-nil branches remain, Nor returns M{"$nor": []any{}} (matches everything).
+func Nor(conds ...map[string]any) map[string]any {
+	var branches []map[string]any
+	for _, c := range conds {
+		if absorbed := appendFlattenedOr(&branches, c); absorbed {
+			return map[string]any{"$nor": []any{map[string]any{}}}
+		}
+	}
+	out := make([]any, len(branches))
+	for i, b := range branches {
+		out[i] = b
+	}
+	return map[string]any{"$nor": out}
+}
+
+// Not negates cond with $not without mutating the caller's map. A nil or empty
+// cond negates match-all to M{"$not": M{}} (matches nothing).
+func Not(cond map[string]any) map[string]any {
+	if len(cond) == 0 {
+		return map[string]any{"$not": map[string]any{}}
+	}
+	return map[string]any{"$not": maps.Clone(cond)}
+}
+
 func appendFlattenedAnd(out *[]map[string]any, c map[string]any) {
 	if len(c) == 0 {
 		return

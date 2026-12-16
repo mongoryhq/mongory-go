@@ -154,6 +154,17 @@ func And(conds ...M) M { return engine.And(conds...) }
 // M{"$or": A{}} (fail-closed).
 func Or(conds ...M) M { return engine.Or(conds...) }
 
+// Nor combines multiple query maps into a normalized $nor (none-of) document
+// without mutating callers' maps. Nil entries are skipped as omitted branches,
+// nested $or lists are flattened and deduplicated, and an explicit non-nil M{}
+// absorbs the result to M{"$nor": A{M{}}} (matches nothing). When no non-nil
+// branches remain, Nor returns M{"$nor": A{}} (matches everything).
+func Nor(conds ...M) M { return engine.Nor(conds...) }
+
+// Not negates cond with $not without mutating the caller's map. Passing nil or
+// an empty M{} negates match-all to M{"$not": M{}} (matches nothing).
+func Not(cond M) M { return engine.Not(cond) }
+
 // Compile parses and validates condition once into an immutable, concurrent-safe
 // *Matcher. Like the mongo-go-driver filter parameter, condition accepts any
 // document shape: mongory.M, map[string]any, bson.M, bson.D, a struct, or nil
