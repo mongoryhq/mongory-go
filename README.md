@@ -69,7 +69,13 @@ func main() {
 }
 ```
 
-Rules stored as raw JSON can be compiled directly with `mongory.CompileJSON(rawBytes)` (which preserves exact 64-bit integers via `json.Decoder.UseNumber`). One-shot matching is available via `ok, err := mongory.Match(cond, record)`, and compile-time checked operator constants live in `github.com/mongoryhq/mongory-go/op` (`op.Gte`, `op.In`, `op.Or`, `op.Nor`, `op.Regex`, etc.). Note: pass `&structVal` to single-record `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices).
+Compile rules stored as raw JSON directly with `CompileJSON` / `MustCompileJSON` (uses `json.Decoder.UseNumber()` to preserve exact `int64` precision):
+
+```go
+m, err := mongory.CompileJSON([]byte(`{"age": {"$gte": 18}, "tags": {"$in": ["go", "c"]}}`))
+```
+
+For one-shot matching use `mongory.Match(cond, record)`; for typo-safe operator constants import `github.com/mongoryhq/mongory-go/op`. Pass `&structVal` to `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices). See [docs/guide.md](docs/guide.md) for the complete API guide.
 
 ## Why Mongory? (and When Not to Use It)
 
@@ -92,7 +98,7 @@ Measured on Apple M3 (macOS arm64, `10,000` records per op; full Plain Go & peer
 
 ## Debugging with `Explain`, `Trace`, `ExplainTree`, and `TraceTree`
 
-`Explain()`, `Trace(record)`, `ExplainTree()`, and `TraceTree(record)` are safe to call concurrently with `Match` (the first slice record seen on a field lazily specializes implicit array matching and updates `Explain()` priority in a race-free way). The `*Tree` variants return JSON-serializable `*ExplainNode` / `*TraceNode` structs (`Kind`, `Status`, `Label`, `Priority`, `Order`, `Operator`, `Field`, `Index`, `SkippedCount`, `ValueText`, `Value`, `Exists`, `Detail`, `Children`):
+`Explain()`, `Trace(record)`, `ExplainTree()`, and `TraceTree(record)` are safe to call concurrently with `Match` (the first slice record seen on a field lazily specializes implicit array matching and updates `Explain()` priority in a race-free way). The `*Tree` variants return JSON-serializable `*ExplainNode` / `*TraceNode` structs (aliased from `github.com/mongoryhq/mongory-go/trace`) with `camelCase` JSON keys and lowercase status values (`"pass"`, `"fail"`, `"skip"`):
 
 ```go
 fmt.Print(m.Explain())
@@ -170,6 +176,11 @@ m := mongory.MustCompile(mongory.M{
 - **Struct field keys**: Resolve tags in priority order (`mongory` > `bson` > `json` > bare tag), falling back to the exact Go field name (no lowercasing). `,inline` struct/map fields are flattened.
 - **Operators (18)**: `$eq $ne $gt $gte $lt $lte $in $nin $exists $present $and $or $nor $not $elemMatch $every $size $regex` (`$options`: `i`, `m`, `s`). Unknown `$` operators fail fast at `Compile` time.
 - **Differences from MongoDB**: Mongory is MongoDB-style, not MongoDB-compatible. A nested object condition matches a subset of fields (use `$eq` for an exact document), several comparisons on one array field must hold for the same element, and negative indexes count from the end of an array. `$every`, `$present`, field-level `$and`/`$or`/`$nor`, and `$size` with operators are Mongory extensions. Full list with examples: [Differences from MongoDB](https://github.com/mongoryhq/mongory-spec/blob/main/docs/mongodb-differences.md). `$regex` uses Go RE2 within the cross-engine `i`/`m`/`s` subset.
+
+## Guides & Conformance
+
+- [API Guide](docs/guide.md) — `CompileJSON`, struct tags, `WithOptions` / `WithFieldResolver` / `WithOperator`, `trace` JSON schema, combinators, and errors
+- [Performance & Benchmarks](docs/performance.md) — `0 allocs/op` map/struct hot paths and peer comparisons
 
 ```bash
 MONGORY_SPEC_DIR=../mongory-spec go test -v ./...
