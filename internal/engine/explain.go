@@ -1,45 +1,27 @@
-// Layer: explain/trace — public ExplainNode/TraceNode types & ASCII tree rendering
+// Layer: explain/trace — ExplainNode/TraceNode aliases & ASCII tree rendering
 package engine
 
 import (
 	"fmt"
 	"strings"
+
+	"github.com/mongoryhq/mongory-go/trace"
 )
 
 // TraceStatus is the evaluation outcome of one node in a TraceNode tree.
-type TraceStatus string
+type TraceStatus = trace.Status
 
 const (
-	TracePass TraceStatus = "pass"
-	TraceFail TraceStatus = "fail"
-	TraceSkip TraceStatus = "skip"
+	TracePass = trace.Pass
+	TraceFail = trace.Fail
+	TraceSkip = trace.Skip
 )
 
 // ExplainNode is one node in the structured tree returned by ExplainTree.
-type ExplainNode struct {
-	Kind     string        `json:"kind"`
-	Label    string        `json:"label"`
-	Priority int           `json:"priority"`
-	Operator string        `json:"operator,omitempty"`
-	Field    string        `json:"field,omitempty"`
-	Children []ExplainNode `json:"children,omitempty"`
-}
+type ExplainNode = trace.ExplainNode
 
 // TraceNode is one node in the structured evaluation trace returned by TraceTree.
-type TraceNode struct {
-	Kind         string      `json:"kind"`
-	Status       TraceStatus `json:"status"`
-	Label        string      `json:"label"`
-	Priority     int         `json:"priority"`
-	Operator     string      `json:"operator,omitempty"`
-	Field        string      `json:"field,omitempty"`
-	Index        *int        `json:"index,omitempty"`
-	SkippedCount int         `json:"skipped_count,omitempty"`
-	ValueText    string      `json:"value_text,omitempty"`
-	Value        any         `json:"value,omitempty"`
-	Exists       *bool       `json:"exists,omitempty"`
-	Children     []TraceNode `json:"children,omitempty"`
-}
+type TraceNode = trace.TraceNode
 
 func renderExplainNode(buf *strings.Builder, node *ExplainNode, prefix string, isLast, isRoot bool) {
 	childPrefix := writeTreeLine(buf, prefix, isLast, isRoot, node.Label)

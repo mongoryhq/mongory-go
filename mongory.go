@@ -12,7 +12,10 @@
 // evaluation step by step with [Matcher.Trace].
 package mongory
 
-import "github.com/mongoryhq/mongory-go/internal/engine"
+import (
+	"github.com/mongoryhq/mongory-go/internal/engine"
+	"github.com/mongoryhq/mongory-go/trace"
+)
 
 // M and A are type aliases (not defined types), so they interoperate with
 // map[string]any, []any, bson.M, and bson.A at zero cost.
@@ -50,25 +53,34 @@ type Option = engine.Option
 // When exists is false, the field is missing from its parent container and
 // value is nil; when exists is true, value retains its raw (including typed nil)
 // representation.
-type Predicate = engine.Predicate
+type Predicate func(value any, exists bool) bool
 
 // Operator defines a per-Compile custom query operator whose name starts with "$".
-type Operator = engine.Operator
+type Operator struct {
+	// Compile validates and optionally pre-processes the raw condition argument
+	// once at Compile time, returning a concurrency-safe match Predicate.
+	Compile func(arg any) (Predicate, error)
+	// MatchElements instructs implicit array matching to apply this operator
+	// element-by-element (like $gt) rather than passing the whole slice (like $size).
+	MatchElements bool
+	// Priority hints sibling evaluation ordering inside $and/$or (<= 0 defaults to 3).
+	Priority int
+}
 
 // TraceStatus is the evaluation outcome of one node in a [TraceNode] tree.
-type TraceStatus = engine.TraceStatus
+type TraceStatus = trace.Status
 
 const (
-	TracePass TraceStatus = engine.TracePass
-	TraceFail TraceStatus = engine.TraceFail
-	TraceSkip TraceStatus = engine.TraceSkip
+	TracePass TraceStatus = trace.Pass
+	TraceFail TraceStatus = trace.Fail
+	TraceSkip TraceStatus = trace.Skip
 )
 
 // ExplainNode is one node in the structured tree returned by [Matcher.ExplainTree].
-type ExplainNode = engine.ExplainNode
+type ExplainNode = trace.ExplainNode
 
 // TraceNode is one node in the structured evaluation trace returned by [Matcher.TraceTree].
-type TraceNode = engine.TraceNode
+type TraceNode = trace.TraceNode
 
 // WithOptions bundles multiple options into one reusable preset Option applied
 // left to right (later entries override earlier duplicates). Nil entries are
@@ -102,7 +114,27 @@ func WithFieldResolver[T any](fn func(rec T, field string) (val any, ok bool)) O
 
 // WithOperator registers a per-Compile custom operator (for example "$moneyGte").
 // Built-in operators and "$regex"/"$options" cannot be overridden.
-func WithOperator(name string, op Operator) Option { return engine.WithOperator(name, op) }
+func WithOperator(name string, op Operator) Option {
+	var engCompile func(any) (engine.Predicate, error)
+	if op.Compile != nil {
+		compileFn := op.Compile
+		engCompile = func(arg any) (engine.Predicate, error) {
+			pred, err := compileFn(arg)
+			if err != nil {
+				return nil, err
+			}
+			if pred == nil {
+				return nil, nil
+			}
+			return engine.Predicate(pred), nil
+		}
+	}
+	return engine.WithOperator(name, engine.Operator{
+		Compile:       engCompile,
+		MatchElements: op.MatchElements,
+		Priority:      op.Priority,
+	})
+}
 
 // And combines multiple query maps into a normalized conjunction without mutating
 // callers' maps. Nil and empty M{} entries are omitted as identity elements;
