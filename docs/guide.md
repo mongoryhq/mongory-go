@@ -46,13 +46,15 @@ if rule.Filter.Match(&event) {
 All slice helpers are generic over `S ~[]T` and avoid boxing allocations when `T` is a struct type:
 
 ```go
-matched := mongory.Filter(users, m)                 // []User
-top10 := mongory.FilterLimit(users, m, 10)          // stops after 10 matches
-buf = mongory.FilterInto(buf[:0], users, m)         // reuses dst buffer (0 allocs/op)
-for u := range mongory.FilterSeq(users, m) { ... }  // lazy Go 1.23+ iter.Seq[User]
-first, found := mongory.Find(users, m)              // (User, bool)
-hasAny := mongory.Any(users, m)                     // bool
-total := mongory.Count(users, m)                    // int (0 allocs/op)
+matched := mongory.Filter(users, m)                        // []User
+top10 := mongory.FilterLimit(users, m, 10)                 // stops after 10 matches
+buf = mongory.FilterInto(buf[:0], users, m)                // reuses dst buffer (0 allocs/op)
+for u := range mongory.FilterSeq(users, m) { ... }         // lazy iter.Seq[User] from slice
+for row := range mongory.FilterIter(stream, m) { ... }     // lazy iter.Seq[T] -> iter.Seq[T]
+hasMatch := slices.ContainsFunc(users, mongory.PredicateFor[User](m))
+first, found := mongory.Find(users, m)                     // (User, bool)
+hasAny := mongory.Any(users, m)                            // bool
+total := mongory.Count(users, m)                           // int (0 allocs/op)
 ```
 
 ## Struct Tags & Record Types

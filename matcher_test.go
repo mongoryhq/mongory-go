@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1075,5 +1076,76 @@ func TestFilterIntoAndFilterSeq(t *testing.T) {
 	})
 	if allocs > 0 {
 		t.Fatalf("FilterInto(structs) allocated %.1f allocs/op, want 0", allocs)
+	}
+}
+
+func TestPredicateForAndFilterIter(t *testing.T) {
+	m := mongory.MustCompile(M{"age": M{"$gte": 18}})
+
+	people := []person{
+		{Name: "Kid", Age: 12},
+		{Name: "Ann", Age: 30},
+		{Name: "Bob", Age: 25},
+	}
+	docs := []M{{"age": 10}, {"age": 20}, {"age": 30}}
+
+	// PredicateFor works directly with stdlib slices.*Func
+	predPerson := mongory.PredicateFor[person](m)
+	if !slices.ContainsFunc(people, predPerson) {
+		t.Fatal("slices.ContainsFunc(people, predPerson) = false, want true")
+	}
+	if idx := slices.IndexFunc(people, predPerson); idx != 1 {
+		t.Fatalf("slices.IndexFunc = %d, want 1", idx)
+	}
+
+	predDoc := mongory.PredicateFor[M](m)
+	if idx := slices.IndexFunc(docs, predDoc); idx != 1 {
+		t.Fatalf("slices.IndexFunc(docs) = %d, want 1", idx)
+	}
+
+	// Nil matcher predicate always returns false
+	if mongory.PredicateFor[person](nil)(people[1]) {
+		t.Fatal("PredicateFor(nil) should return false")
+	}
+
+	// FilterIter streams from iter.Seq with early break for structs & maps
+	var names []string
+	for p := range mongory.FilterIter(slices.Values(people), m) {
+		names = append(names, p.Name)
+		if len(names) == 1 {
+			break
+		}
+	}
+	if len(names) != 1 || names[0] != "Ann" {
+		t.Fatalf("FilterIter(structs early break) = %v", names)
+	}
+
+	allPeople := slices.Collect(mongory.FilterIter(slices.Values(people), m))
+	if len(allPeople) != 2 || allPeople[0].Name != "Ann" || allPeople[1].Name != "Bob" {
+		t.Fatalf("FilterIter(structs full) = %+v", allPeople)
+	}
+
+	var docAges []int
+	for d := range mongory.FilterIter(slices.Values(docs), m) {
+		docAges = append(docAges, d["age"].(int))
+		if len(docAges) == 1 {
+			break
+		}
+	}
+	if len(docAges) != 1 || docAges[0] != 20 {
+		t.Fatalf("FilterIter(maps early break) = %v", docAges)
+	}
+
+	allDocs := slices.Collect(mongory.FilterIter(slices.Values(docs), m))
+	if len(allDocs) != 2 {
+		t.Fatalf("FilterIter(maps full) = %+v", allDocs)
+	}
+
+	// Nil seq / nil matcher yield 0 items
+	if got := slices.Collect(mongory.FilterIter[person](nil, m)); len(got) != 0 {
+		t.Fatalf("FilterIter(nil seq) = %+v", got)
+	}
+	if got := slices.Collect(mongory.FilterIter(slices.Values(people), nil)); len(got) != 0 {
+		t.Fatalf("FilterIter(nil matcher) = %+v", got)
 	}
 }

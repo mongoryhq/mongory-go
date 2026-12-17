@@ -158,6 +158,48 @@ func FilterSeq[S ~[]E, E any](records S, m *Matcher) iter.Seq[E] {
 	}
 }
 
+// FilterIter wraps any Go 1.23+ [iter.Seq] stream (such as a DB cursor, JSONL
+// scanner, or slices.Values) and lazily yields only items that match m.
+// Iteration stops immediately when the caller breaks out of the range loop.
+func FilterIter[E any](seq iter.Seq[E], m *Matcher) iter.Seq[E] {
+	return func(yield func(E) bool) {
+		if seq == nil || m == nil || m.tree == nil {
+			return
+		}
+		if isStructElem[E]() {
+			for r := range seq {
+				if m.Match(&r) && !yield(r) {
+					return
+				}
+			}
+			return
+		}
+		for r := range seq {
+			if m.Match(r) && !yield(r) {
+				return
+			}
+		}
+	}
+}
+
+// PredicateFor adapts m into a typed func(E) bool compatible with Go standard
+// library helpers such as [slices.ContainsFunc], [slices.IndexFunc], and
+// [slices.DeleteFunc]. When E is a struct type, Match receives &r to avoid
+// extra value copies.
+func PredicateFor[E any](m *Matcher) func(E) bool {
+	if m == nil || m.tree == nil {
+		return func(E) bool { return false }
+	}
+	if isStructElem[E]() {
+		return func(r E) bool {
+			return m.Match(&r)
+		}
+	}
+	return func(r E) bool {
+		return m.Match(r)
+	}
+}
+
 // Find returns the first record in records that matches m and reports whether
 // one was found.
 func Find[S ~[]E, E any](records S, m *Matcher) (E, bool) {
