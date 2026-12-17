@@ -75,7 +75,7 @@ Compile rules stored as raw JSON directly with `CompileJSON` / `MustCompileJSON`
 m, err := mongory.CompileJSON([]byte(`{"age": {"$gte": 18}, "tags": {"$in": ["go", "c"]}}`))
 ```
 
-For one-shot matching use `mongory.Match(cond, record)`; for typo-safe operator constants import `github.com/mongoryhq/mongory-go/op`. Pass `&structVal` to `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices). See [docs/guide.md](docs/guide.md) for the complete API guide.
+For one-shot matching use `mongory.Match(cond, record)`, for compact Go query builders use `github.com/mongoryhq/mongory-go/q` (`q.And`, `q.Gte`, `q.In`, `q.Regex`), and for JSON/SQL struct embedding `*mongory.Matcher` implements `json.Unmarshaler`, `json.Marshaler`, `encoding.TextUnmarshaler`, `sql.Scanner`, and `driver.Valuer`. Pass `&structVal` to `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices). See [docs/guide.md](docs/guide.md) for the complete API guide.
 
 ## Why Mongory? (and When Not to Use It)
 

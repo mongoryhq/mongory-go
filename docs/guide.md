@@ -132,6 +132,26 @@ cond := mongory.And(
 m := mongory.MustCompile(cond)
 ```
 
+### Compact Query Builders (`mongory-go/q`)
+
+For hand-written Go queries without nested `mongory.M{...}` literals, import the optional `github.com/mongoryhq/mongory-go/q` subpackage (every constructor returns a plain `mongory.M`):
+
+```go
+import (
+	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
+)
+
+cond := q.And(
+	q.Eq("active", true),
+	q.Gte("age", 18),
+	q.Lt("age", 65),
+	q.Or(q.In("tags", "go", "rust"), q.Regex("name", "^A", "i")),
+	q.Not(q.Eq("archived", true)),
+)
+m := mongory.MustCompile(cond)
+```
+
 ## Explain & Trace Trees
 
 `ExplainNode`, `TraceNode`, and `TraceStatus` live in `github.com/mongoryhq/mongory-go/trace` and are type-aliased in the root `mongory` package (`mongory.ExplainNode`, `mongory.TraceNode`, `mongory.TracePass`, `mongory.TraceFail`, `mongory.TraceSkip`), so callers normally do not need to import `trace` directly.
