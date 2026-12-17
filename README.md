@@ -69,13 +69,45 @@ func main() {
 }
 ```
 
-Compile rules stored as raw JSON directly with `CompileJSON` / `MustCompileJSON` (uses `json.Decoder.UseNumber()` to preserve exact `int64` precision):
+Compile rules stored as raw JSON directly with `CompileJSON` / `MustCompileJSON` (uses `json.Decoder.UseNumber()` to preserve exact `int64` precision), or embed `*mongory.Matcher` straight into JSON/YAML/SQL structs:
 
 ```go
-m, err := mongory.CompileJSON([]byte(`{"age": {"$gte": 18}, "tags": {"$in": ["go", "c"]}}`))
+type RoutingRule struct {
+	ID     string           `json:"id"`
+	Filter *mongory.Matcher `json:"filter"` // implements json.Unmarshaler, TextUnmarshaler, sql.Scanner
+}
+
+var rule RoutingRule
+if err := json.Unmarshal(body, &rule); err != nil {
+	return err // invalid filter fails at decode time with ErrInvalidCondition
+}
 ```
 
-For one-shot matching use `mongory.Match(cond, record)`, for compact Go query builders use `github.com/mongoryhq/mongory-go/q` (`q.And`, `q.Gte`, `q.In`, `q.Regex`), and for JSON/SQL struct embedding `*mongory.Matcher` implements `json.Unmarshaler`, `json.Marshaler`, `encoding.TextUnmarshaler`, `sql.Scanner`, and `driver.Valuer`. Pass `&structVal` to `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices). See [docs/guide.md](docs/guide.md) for the complete API guide.
+### Query Builder (`mongory-go/q`), Schema Checks & Stdlib Iterators
+
+For hand-written Go queries without nested `mongory.M{...}` literals, combine the optional `mongory-go/q` subpackage with `WithStructSchema[T]()` (compile-time struct field allowlisting & typo checking), `PredicateFor[T]` (`slices.*Func`), and streaming `FilterIter` (`iter.Seq[T]`):
+
+```go
+import (
+	"slices"
+
+	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
+)
+
+m, err := mongory.Compile(q.And(
+	q.Eq("Active", true),
+	q.Gte("age", 18),
+	q.Or(q.In("tags", "go", "c"), q.Regex("name", "^A", "i")),
+), mongory.WithStructSchema[User]()) // rejects unknown field names at Compile time
+
+hasMatch := slices.ContainsFunc(users, mongory.PredicateFor[User](m))
+for u := range mongory.FilterIter(userStream, m) {
+	// lazy streaming over any iter.Seq[User]
+}
+```
+
+For one-shot matching use `mongory.Match(cond, record)`. Pass `&structVal` to `m.Match(&u)` to avoid struct boxing allocations (`Filter`/`Find`/`Any`/`Count` do this automatically for struct slices). See [docs/guide.md](docs/guide.md) for the complete API guide.
 
 ## Why Mongory? (and When Not to Use It)
 
@@ -179,7 +211,7 @@ m := mongory.MustCompile(mongory.M{
 
 ## Guides & Conformance
 
-- [API Guide](docs/guide.md) — `CompileJSON`, struct tags, `WithOptions` / `WithFieldResolver` / `WithOperator`, `trace` JSON schema, combinators, and errors
+- [API Guide](docs/guide.md) — `CompileJSON`, JSON/SQL `Matcher` codecs, `mongory-go/q`, `WithStructSchema[T]`, `PredicateFor`/`FilterIter`, struct tags, `WithOptions`/`WithFieldResolver`/`WithOperator`, `trace` JSON schema, and errors
 - [Performance & Benchmarks](docs/performance.md) — `0 allocs/op` map/struct hot paths and peer comparisons
 
 ```bash
@@ -190,7 +222,7 @@ bash scripts/bench.sh
 ## Security & Untrusted Input
 
 - **Engine protections**: Pure in-memory evaluation (no SQL, no `$where`/`eval`), linear-time Go RE2 `$regex` (immune to ReDoS), cycle detection, and configurable `WithMaxDepth` (default `64`) / `WithMaxNodes` (default `4096`) compile limits.
-- **Application responsibility**: If you accept query conditions from untrusted callers, validate that expected scalar values are not operator maps (to prevent NoSQL-style operator injection such as `{"$ne": null}`) and allowlist queryable fields before evaluating records containing sensitive data.
+- **Application responsibility**: If you accept query conditions from untrusted callers, validate that expected scalar values are not operator maps (to prevent NoSQL-style operator injection such as `{"$ne": null}`) and allowlist queryable fields (e.g., via `WithStructSchema[SafeDTO]()`) before evaluating records containing sensitive data.
 
 ## Versioning & License
 
