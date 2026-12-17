@@ -102,6 +102,7 @@ var DomainOptions = mongory.WithOptions(
 - **`WithConverter[T]`**: Symmetric across conditions and records for built-in operators. Nil pointers become `null` before `fn` runs. Custom operators still receive raw unconverted values.
 - **`WithField[T]`**: Static getter bound to a single field segment on concrete `T`, `*T`, or interface `T`.
 - **`WithFieldResolver[T]`**: Dynamic per-segment lookup returning `(val, ok)`. Returning `ok = false` falls back to earlier resolvers and then struct tag / map lookup.
+- **`WithStructSchema[T]`**: Validates every field path at `Compile` time against the exported fields (including `mongory`/`bson`/`json` tags, `,inline` structs/maps, and registered `WithField`/`WithFieldResolver` hooks) of struct `T` (or `*T`). Catches typos and blocks unknown-field probing with `ErrInvalidCondition`.
 - **`WithOperator(name, op)`**: Name must start with `$` and cannot override built-in operators or `$options`. Set `MatchElements: true` so implicit array matching tests each element individually.
 
 ## Combinators & `mongory-go/op`

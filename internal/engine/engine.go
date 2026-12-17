@@ -46,6 +46,11 @@ func Compile(condition any, opts ...Option) (*Tree, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.schemaType != nil {
+		if err := validateStructSchema(doc, cfg.schemaType, cfg); err != nil {
+			return nil, err
+		}
+	}
 	root, err := buildHashCondition(newCompileCtx(cfg), doc)
 	if err != nil {
 		return nil, err

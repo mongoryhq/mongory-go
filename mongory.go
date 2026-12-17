@@ -117,6 +117,16 @@ func WithFieldResolver[T any](fn func(rec T, field string) (val any, ok bool)) O
 	return engine.WithFieldResolver[T](fn)
 }
 
+// WithStructSchema validates every field path referenced by a condition at
+// Compile time against the exported fields (honoring mongory, bson, and json
+// tags, ",inline" structs/maps, and registered WithField / WithFieldResolver
+// hooks) of struct type T (or *T). Referencing an unknown or misspelled field
+// fails Compile with [ErrInvalidCondition]; passing a non-struct T fails with
+// [ErrInvalidOption].
+func WithStructSchema[T any]() Option {
+	return engine.WithStructSchema[T]()
+}
+
 // WithOperator registers a per-Compile custom operator (for example "$moneyGte").
 // Built-in operators and "$regex"/"$options" cannot be overridden.
 func WithOperator(name string, op Operator) Option {

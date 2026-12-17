@@ -4,6 +4,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -37,6 +38,7 @@ type CompileConfig struct {
 	converters *converterRegistry
 	getters    *getterRegistry
 	operators  map[string]Operator
+	schemaType reflect.Type
 }
 
 func (c *CompileConfig) addOptionError(err error) {
