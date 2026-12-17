@@ -22,6 +22,25 @@ if err != nil {
 ok := m.Match(&record) // pass *Struct to avoid interface boxing allocations
 ```
 
+### Direct JSON, Text & SQL Integration (`json.Unmarshaler`, `sql.Scanner`)
+
+`*mongory.Matcher` implements `json.Unmarshaler`, `json.Marshaler`, `encoding.TextUnmarshaler`, `sql.Scanner`, and `driver.Valuer`, so rules embedded in JSON configs, HTTP payloads, or SQL `JSONB` columns compile automatically at decode time:
+
+```go
+type RoutingRule struct {
+	ID     string           `json:"id"`
+	Filter *mongory.Matcher `json:"filter"`
+}
+
+var rule RoutingRule
+if err := json.Unmarshal(body, &rule); err != nil {
+	return err // invalid filter fails with ErrInvalidCondition at decode time
+}
+if rule.Filter.Match(&event) {
+	// ...
+}
+```
+
 ### Slice Helpers
 
 All slice helpers are generic over `S ~[]T` and avoid boxing allocations when `T` is a struct type:

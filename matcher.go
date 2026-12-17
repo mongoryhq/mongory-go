@@ -10,7 +10,9 @@ import (
 // Matcher is a compiled query condition. It is safe for concurrent use by
 // multiple goroutines, including concurrent Match, Explain, and Trace calls.
 type Matcher struct {
-	tree *engine.Tree
+	tree    *engine.Tree
+	rawJSON []byte
+	source  any
 }
 
 // Match reports whether record satisfies the compiled condition. record may be

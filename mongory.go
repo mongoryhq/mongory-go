@@ -174,7 +174,7 @@ func Compile(condition any, opts ...Option) (*Matcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Matcher{tree: tree}, nil
+	return &Matcher{tree: tree, source: condition}, nil
 }
 
 // MustCompile is like Compile but panics on an invalid condition or option
@@ -208,7 +208,15 @@ func CompileJSON(raw []byte, opts ...Option) (*Matcher, error) {
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, fmt.Errorf("%w: invalid JSON: unexpected trailing data", ErrInvalidCondition)
 	}
-	return Compile(cond, opts...)
+	m, err := Compile(cond, opts...)
+	if err != nil {
+		return nil, err
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err == nil {
+		m.rawJSON = compact.Bytes()
+	}
+	return m, nil
 }
 
 // MustCompileJSON is like [CompileJSON] but panics on an invalid JSON condition
