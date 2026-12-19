@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
 )
 
 func TestEdgeExplainTraceSnapshotsAndHelpers(t *testing.T) {
@@ -94,7 +95,7 @@ func TestEdgeExplainTraceSnapshotsAndHelpers(t *testing.T) {
 func TestEdgeCombinatorsAndTypedTrace(t *testing.T) {
 	// Combinators with typed map slice & conflicts — verified via Compile + Match
 	type customDoc map[string]any
-	combined := mongory.And(
+	combined := q.And(
 		mongory.M{"$and": []customDoc{{"a": 1}, {"b": 2}}},
 		mongory.M{"a": mongory.M{"$gt": 0}},
 		nil,
@@ -111,7 +112,7 @@ func TestEdgeCombinatorsAndTypedTrace(t *testing.T) {
 		t.Fatalf("expected combined And to reject non-matching docs")
 	}
 
-	orDoc := mongory.Or(
+	orDoc := q.Or(
 		mongory.M{"$or": []customDoc{{"a": 1}, {"a": 1}}},
 		mongory.M{"b": 2},
 		nil,

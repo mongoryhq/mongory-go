@@ -18,19 +18,31 @@ import (
 	"strings"
 
 	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/internal/engine"
 )
 
-// And combines multiple query maps into a normalized conjunction.
-func And(conds ...mongory.M) mongory.M { return mongory.And(conds...) }
+// And combines multiple query maps into a normalized conjunction without mutating
+// callers' maps. Nil and empty M{} entries are omitted as identity elements;
+// nested $and lists are flattened, compatible pure-$ operator subdocuments are
+// merged safely, and key conflicts are preserved inside $and.
+func And(conds ...mongory.M) mongory.M { return engine.And(conds...) }
 
-// Or combines multiple query maps into a normalized disjunction.
-func Or(conds ...mongory.M) mongory.M { return mongory.Or(conds...) }
+// Or combines multiple query maps into a normalized disjunction without mutating
+// callers' maps. Nil (including typed-nil M(nil)) entries are skipped as omitted
+// optional branches, while explicit non-nil M{} absorbs the disjunction to M{}.
+// If no non-nil clauses remain, Or returns M{"$or": A{}} (fail-closed).
+func Or(conds ...mongory.M) mongory.M { return engine.Or(conds...) }
 
-// Nor combines multiple query maps into a normalized $nor (none-of) document.
-func Nor(conds ...mongory.M) mongory.M { return mongory.Nor(conds...) }
+// Nor combines multiple query maps into a normalized $nor (none-of) document
+// without mutating callers' maps. Nil entries are skipped as omitted branches,
+// nested $or lists are flattened and deduplicated, and an explicit non-nil M{}
+// absorbs the result to M{"$nor": A{M{}}}. When no non-nil branches remain,
+// Nor returns M{"$nor": A{}} (matches everything).
+func Nor(conds ...mongory.M) mongory.M { return engine.Nor(conds...) }
 
-// Not negates cond with $not without mutating the caller's map.
-func Not(cond mongory.M) mongory.M { return mongory.Not(cond) }
+// Not negates cond with $not without mutating the caller's map. Passing nil or
+// an empty M{} negates match-all to M{"$not": M{}} (matches nothing).
+func Not(cond mongory.M) mongory.M { return engine.Not(cond) }
 
 // Eq matches field == val (or array containing val).
 func Eq(field string, val any) mongory.M { return mongory.M{field: mongory.M{"$eq": val}} }

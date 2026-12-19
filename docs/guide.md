@@ -49,7 +49,7 @@ All slice helpers are generic over `S ~[]T` and avoid boxing allocations when `T
 matched := mongory.Filter(users, m)                        // []User
 top10 := mongory.FilterLimit(users, m, 10)                 // stops after 10 matches
 buf = mongory.FilterInto(buf[:0], users, m)                // reuses dst buffer (0 allocs/op)
-for u := range mongory.FilterSeq(users, m) { ... }         // lazy iter.Seq[User] from slice
+for u := range mongory.FilterIter(slices.Values(users), m) { ... } // lazy iter.Seq[User] from slice
 for row := range mongory.FilterIter(stream, m) { ... }     // lazy iter.Seq[T] -> iter.Seq[T]
 hasMatch := slices.ContainsFunc(users, mongory.PredicateFor[User](m))
 first, found := mongory.Find(users, m)                     // (User, bool)
@@ -105,29 +105,30 @@ var DomainOptions = mongory.WithOptions(
 - **`WithStructSchema[T]`**: Validates every field path at `Compile` time against the exported fields (including `mongory`/`bson`/`json` tags, `,inline` structs/maps, and registered `WithField`/`WithFieldResolver` hooks) of struct `T` (or `*T`). Catches typos and blocks unknown-field probing with `ErrInvalidCondition`.
 - **`WithOperator(name, op)`**: Name must start with `$` and cannot override built-in operators or `$options`. Set `MatchElements: true` so implicit array matching tests each element individually.
 
-## Combinators & `mongory-go/op`
+## Combinators (`mongory-go/q`) & Operator Constants (`mongory-go/op`)
 
-`mongory.And`, `mongory.Or`, `mongory.Nor`, and `mongory.Not` compose `mongory.M` documents without mutating inputs:
+`q.And`, `q.Or`, `q.Nor`, and `q.Not` compose `mongory.M` documents without mutating inputs:
 
-- `And` skips `nil` and empty `M{}` entries, flattens nested `$and`, merges non-conflicting operator maps, and preserves key conflicts inside `$and`.
-- `Or` skips `nil` branches, absorbs explicit empty `M{}` to match-all `M{}`, and returns fail-closed `M{"$or": A{}}` when no non-nil branches remain.
-- `Nor` skips `nil` branches, flattens nested `$or`, absorbs explicit empty `M{}` to `M{"$nor": A{M{}}}` (match-nothing), and returns `M{"$nor": A{}}` (match-all) when empty.
-- `Not` clones and wraps a condition in `M{"$not": ...}` (`nil` / `M{}` → `M{"$not": M{}}`).
+- `q.And` skips `nil` and empty `M{}` entries, flattens nested `$and`, merges non-conflicting operator maps, and preserves key conflicts inside `$and`.
+- `q.Or` skips `nil` branches, absorbs explicit empty `M{}` to match-all `M{}`, and returns fail-closed `M{"$or": A{}}` when no non-nil branches remain.
+- `q.Nor` skips `nil` branches, flattens nested `$or`, absorbs explicit empty `M{}` to `M{"$nor": A{M{}}}` (match-nothing), and returns `M{"$nor": A{}}` (match-all) when empty.
+- `q.Not` clones and wraps a condition in `M{"$not": ...}` (`nil` / `M{}` → `M{"$not": M{}}`).
 
 ```go
 import (
 	"github.com/mongoryhq/mongory-go"
 	"github.com/mongoryhq/mongory-go/op"
+	"github.com/mongoryhq/mongory-go/q"
 )
 
-cond := mongory.And(
+cond := q.And(
 	mongory.M{"active": true},
-	mongory.Or(
+	q.Or(
 		mongory.M{"role": mongory.M{op.In: mongory.A{"admin", "editor"}}},
 		mongory.M{"age": mongory.M{op.Gte: 21}},
 	),
-	mongory.Nor(mongory.M{"status": "banned"}, mongory.M{"status": "bot"}),
-	mongory.Not(mongory.M{"archived": true}),
+	q.Nor(mongory.M{"status": "banned"}, mongory.M{"status": "bot"}),
+	q.Not(mongory.M{"archived": true}),
 )
 m := mongory.MustCompile(cond)
 ```

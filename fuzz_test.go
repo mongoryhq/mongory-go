@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
 )
 
 func decodeJSONValue(raw []byte) (any, bool) {
@@ -370,7 +371,7 @@ func FuzzExtensions(f *testing.F) {
 		if mode&0x02 != 0 {
 			opt = M{"alt": string(id[:])}
 		}
-		combined := mongory.And(c1, mongory.Or(c2, opt), c3, M{"secret": idStr})
+		combined := q.And(c1, q.Or(c2, opt), c3, M{"secret": idStr})
 
 		for _, cond := range []any{combined, c1, c2, c3} {
 			m, err := mongory.Compile(cond, preset)

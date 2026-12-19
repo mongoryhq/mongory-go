@@ -134,30 +134,6 @@ func FilterInto[S ~[]E, E any](dst S, records S, m *Matcher) S {
 	return dst
 }
 
-// FilterSeq returns a lazy Go 1.23+ iterator yielding every record in records
-// that matches m in order. Iteration stops immediately when the caller breaks
-// out of the range loop, avoiding intermediate slice allocations.
-func FilterSeq[S ~[]E, E any](records S, m *Matcher) iter.Seq[E] {
-	return func(yield func(E) bool) {
-		if m == nil || m.tree == nil {
-			return
-		}
-		if isStructElem[E]() {
-			for i := range records {
-				if m.Match(&records[i]) && !yield(records[i]) {
-					return
-				}
-			}
-			return
-		}
-		for _, r := range records {
-			if m.Match(r) && !yield(r) {
-				return
-			}
-		}
-	}
-}
-
 // FilterIter wraps any Go 1.23+ [iter.Seq] stream (such as a DB cursor, JSONL
 // scanner, or slices.Values) and lazily yields only items that match m.
 // Iteration stops immediately when the caller breaks out of the range loop.

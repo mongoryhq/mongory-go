@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
 )
 
 type testMoney struct {
@@ -541,7 +542,7 @@ func TestAndOrAndB5LeafConflicts(t *testing.T) {
 		extra := M{"status": M{"$in": A{"active", "pending"}}}
 		nested := M{"$and": A{M{"$and": A{M{"status": M{"$ne": "removed"}}}}, M{"tier": "pro"}}}
 
-		got := mongory.And(nil, base, M{}, extra, nested)
+		got := q.And(nil, base, M{}, extra, nested)
 
 		// Base maps must remain unmutated!
 		if _, leaked := baseStatus["$in"]; leaked {
@@ -563,14 +564,14 @@ func TestAndOrAndB5LeafConflicts(t *testing.T) {
 	t.Run("And does not merge coupled $regex/$options or plain embedded docs across clauses", func(t *testing.T) {
 		c1 := M{"name": M{"$regex": "^foo"}}
 		c2 := M{"name": M{"$options": "i"}}
-		gotRegex := mongory.And(c1, c2)
+		gotRegex := q.And(c1, c2)
 		if _, hasAnd := gotRegex["$and"]; !hasAnd {
 			t.Fatalf("must not merge $regex and $options from separate And args: %#v", gotRegex)
 		}
 
 		sub1 := M{"addr": M{"city": "Taipei"}}
 		sub2 := M{"addr": M{"zip": "100"}}
-		gotSub := mongory.And(sub1, sub2)
+		gotSub := q.And(sub1, sub2)
 		if _, hasAnd := gotSub["$and"]; !hasAnd {
 			t.Fatalf("plain subdocs must preserve separate $and clauses for Mongo semantics: %#v", gotSub)
 		}
@@ -586,21 +587,21 @@ func TestAndOrAndB5LeafConflicts(t *testing.T) {
 		b1 := bsonM{"status": bsonM{"$ne": "removed"}}
 		b2 := bsonM{"status": bsonM{"$in": bsonA{"active"}}}
 
-		merged := mongory.And(b1, b2)
+		merged := q.And(b1, b2)
 		var out bsonM = merged
 		m := mongory.MustCompile(out)
 		if !m.Match(M{"status": "active"}) || m.Match(M{"status": "removed"}) {
 			t.Fatal("bsonM-compatible And output failed")
 		}
 
-		if len(mongory.And(nil, M{})) != 0 {
+		if len(q.And(nil, M{})) != 0 {
 			t.Fatal("empty/identity And must return empty M{}")
 		}
 	})
 
 	t.Run("Or Mongo semantics (nil skipped, explicit M{} absorbs, empty Or fails closed)", func(t *testing.T) {
 		var unset M // nil map
-		gotSkipped := mongory.Or(unset, M{"a": 1}, M{"a": 1}, M{"b": 2})
+		gotSkipped := q.Or(unset, M{"a": 1}, M{"a": 1}, M{"b": 2})
 		m := mongory.MustCompile(gotSkipped)
 		if m.Match(M{"c": 3}) || !m.Match(M{"b": 2}) {
 			t.Fatalf("Or with omitted nil must not widen to match-all:\n%s", m.Explain())
@@ -609,12 +610,12 @@ func TestAndOrAndB5LeafConflicts(t *testing.T) {
 			t.Fatalf("expected deduplicated 2-branch $or, got %#v", gotSkipped)
 		}
 
-		gotAbsorbed := mongory.Or(M{"a": 1}, M{"$or": A{M{"b": 2}, M{}}})
+		gotAbsorbed := q.Or(M{"a": 1}, M{"$or": A{M{"b": 2}, M{}}})
 		if len(gotAbsorbed) != 0 {
 			t.Fatalf("expected non-nil empty M{} to absorb Or to M{}, got %#v", gotAbsorbed)
 		}
 
-		gotEmpty := mongory.Or(nil, unset)
+		gotEmpty := q.Or(nil, unset)
 		emptyM := mongory.MustCompile(gotEmpty)
 		if emptyM.Match(M{"a": 1}) {
 			t.Fatal("empty Or() must fail closed (match nothing)")
@@ -830,7 +831,7 @@ func TestExtensionsAdditionalEdgesAndTrace(t *testing.T) {
 		}
 
 		// Multi-key $and flattening + []M typed slice inside $and/$or + conflicting pure ops + malformed $and:
-		c1 := mongory.And(
+		c1 := q.And(
 			M{"$and": []M{{"a": 1}}, "x": 10},
 			M{"status": M{"$gt": 1}},
 			M{"status": M{"$gt": 2}},
@@ -841,13 +842,13 @@ func TestExtensionsAdditionalEdgesAndTrace(t *testing.T) {
 		}
 
 		// Malformed $and value preserved for Compile error:
-		badAnd := mongory.And(M{"$and": "not-slice"}, M{"a": 1})
+		badAnd := q.And(M{"$and": "not-slice"}, M{"a": 1})
 		if _, err := mongory.Compile(badAnd); !errors.Is(err, mongory.ErrInvalidCondition) {
 			t.Fatalf("expected ErrInvalidCondition for malformed $and preserved by And, got %v", err)
 		}
 
 		// Malformed $or preserved for Compile error:
-		badOr := mongory.Or(M{"$or": "not-slice"}, M{"b": 2})
+		badOr := q.Or(M{"$or": "not-slice"}, M{"b": 2})
 		if _, err := mongory.Compile(badOr); !errors.Is(err, mongory.ErrInvalidCondition) {
 			t.Fatalf("expected ErrInvalidCondition for malformed $or preserved by Or, got %v", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
 )
 
 type User struct {
@@ -132,10 +133,10 @@ func ExampleWithOptions() {
 	// false
 }
 
-func ExampleAnd() {
+func Example_qAnd() {
 	base := mongory.M{"status": mongory.M{"$ne": "removed"}}
 	extra := mongory.M{"status": mongory.M{"$in": mongory.A{"active", "pending"}}}
-	combined := mongory.And(base, nil, extra)
+	combined := q.And(base, nil, extra)
 	m := mongory.MustCompile(combined)
 	fmt.Println(m.Match(mongory.M{"status": "active"}))
 	fmt.Println(m.Match(mongory.M{"status": "removed"}))

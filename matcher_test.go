@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mongoryhq/mongory-go"
+	"github.com/mongoryhq/mongory-go/q"
 )
 
 type (
@@ -956,7 +957,7 @@ func TestNorNotCombinators(t *testing.T) {
 	banned := M{"role": "banned"}
 	bot := M{"role": "bot"}
 
-	qNor := mongory.Nor(nil, banned, M{"$or": A{bot, banned}})
+	qNor := q.Nor(nil, banned, M{"$or": A{bot, banned}})
 	mNor := mongory.MustCompile(qNor)
 	if !mNor.Match(M{"role": "member"}) {
 		t.Fatal("Nor should match member")
@@ -966,33 +967,33 @@ func TestNorNotCombinators(t *testing.T) {
 	}
 
 	// Empty Nor matches everything; explicit empty M{} absorbs to match-nothing
-	if !mongory.MustCompile(mongory.Nor()).Match(M{"x": 1}) {
+	if !mongory.MustCompile(q.Nor()).Match(M{"x": 1}) {
 		t.Fatal("Nor() should match everything")
 	}
-	if !mongory.MustCompile(mongory.Nor(nil)).Match(M{"x": 1}) {
+	if !mongory.MustCompile(q.Nor(nil)).Match(M{"x": 1}) {
 		t.Fatal("Nor(nil) should match everything")
 	}
-	if mongory.MustCompile(mongory.Nor(banned, M{})).Match(M{"role": "member"}) {
+	if mongory.MustCompile(q.Nor(banned, M{})).Match(M{"role": "member"}) {
 		t.Fatal("Nor with explicit M{} should match nothing")
 	}
 
 	// Not clones without mutating caller map
 	active := M{"active": true}
-	qNot := mongory.Not(active)
+	qNot := q.Not(active)
 	active["active"] = false
 	mNot := mongory.MustCompile(qNot)
 	if !mNot.Match(M{"active": false}) || mNot.Match(M{"active": true}) {
 		t.Fatal("Not should negate original condition without mutation")
 	}
-	if mongory.MustCompile(mongory.Not(nil)).Match(M{"active": true}) {
+	if mongory.MustCompile(q.Not(nil)).Match(M{"active": true}) {
 		t.Fatal("Not(nil) should match nothing")
 	}
-	if mongory.MustCompile(mongory.Not(M{})).Match(M{"active": true}) {
+	if mongory.MustCompile(q.Not(M{})).Match(M{"active": true}) {
 		t.Fatal("Not(M{}) should match nothing")
 	}
 }
 
-func TestFilterIntoAndFilterSeq(t *testing.T) {
+func TestFilterIntoAndFilterIterSlice(t *testing.T) {
 	m := mongory.MustCompile(M{"age": M{"$gte": 18}})
 
 	people := []person{
@@ -1024,50 +1025,50 @@ func TestFilterIntoAndFilterSeq(t *testing.T) {
 		t.Fatalf("FilterInto(nil matcher) = %+v", out)
 	}
 
-	// FilterSeq yields matches lazily and supports early break
+	// FilterIter with slices.Values yields matches lazily and supports early break
 	var seqNames []string
-	for p := range mongory.FilterSeq(people, m) {
+	for p := range mongory.FilterIter(slices.Values(people), m) {
 		seqNames = append(seqNames, p.Name)
 		if len(seqNames) == 2 {
 			break
 		}
 	}
 	if len(seqNames) != 2 || seqNames[0] != "Ann" || seqNames[1] != "Bob" {
-		t.Fatalf("FilterSeq(structs early break) = %v", seqNames)
+		t.Fatalf("FilterIter(structs early break) = %v", seqNames)
 	}
 
 	var seqAges []int
-	for d := range mongory.FilterSeq(docs, m) {
+	for d := range mongory.FilterIter(slices.Values(docs), m) {
 		seqAges = append(seqAges, d["age"].(int))
 		if len(seqAges) == 1 {
 			break
 		}
 	}
 	if len(seqAges) != 1 || seqAges[0] != 30 {
-		t.Fatalf("FilterSeq(maps early break) = %v", seqAges)
+		t.Fatalf("FilterIter(maps early break) = %v", seqAges)
 	}
 
-	// FilterSeq completes full iteration and handles nil matcher
+	// FilterIter completes full iteration and handles nil matcher
 	full := 0
-	for range mongory.FilterSeq(people, m) {
+	for range mongory.FilterIter(slices.Values(people), m) {
 		full++
 	}
 	if full != 3 {
-		t.Fatalf("FilterSeq(structs full) = %d, want 3", full)
+		t.Fatalf("FilterIter(structs full) = %d, want 3", full)
 	}
 	fullDocs := 0
-	for range mongory.FilterSeq(docs, m) {
+	for range mongory.FilterIter(slices.Values(docs), m) {
 		fullDocs++
 	}
 	if fullDocs != 2 {
-		t.Fatalf("FilterSeq(maps full) = %d, want 2", fullDocs)
+		t.Fatalf("FilterIter(maps full) = %d, want 2", fullDocs)
 	}
 	nilCount := 0
-	for range mongory.FilterSeq(people, nil) {
+	for range mongory.FilterIter(slices.Values(people), nil) {
 		nilCount++
 	}
 	if nilCount != 0 {
-		t.Fatalf("FilterSeq(nil matcher) yielded %d items", nilCount)
+		t.Fatalf("FilterIter(nil matcher) yielded %d items", nilCount)
 	}
 
 	// Zero-allocation check for FilterInto with preallocated buffer

@@ -151,30 +151,6 @@ func WithOperator(name string, op Operator) Option {
 	})
 }
 
-// And combines multiple query maps into a normalized conjunction without mutating
-// callers' maps. Nil and empty M{} entries are omitted as identity elements;
-// nested $and lists are flattened, compatible pure-$ operator subdocuments are
-// merged safely, and key conflicts are preserved inside $and.
-func And(conds ...M) M { return engine.And(conds...) }
-
-// Or combines multiple query maps into a normalized disjunction without mutating
-// callers' maps. Nil (including typed-nil M(nil)) entries are skipped as omitted
-// optional branches, while explicit non-nil M{} absorbs the disjunction to M{}
-// per MongoDB match-all semantics. If no non-nil clauses remain, Or returns
-// M{"$or": A{}} (fail-closed).
-func Or(conds ...M) M { return engine.Or(conds...) }
-
-// Nor combines multiple query maps into a normalized $nor (none-of) document
-// without mutating callers' maps. Nil entries are skipped as omitted branches,
-// nested $or lists are flattened and deduplicated, and an explicit non-nil M{}
-// absorbs the result to M{"$nor": A{M{}}} (matches nothing). When no non-nil
-// branches remain, Nor returns M{"$nor": A{}} (matches everything).
-func Nor(conds ...M) M { return engine.Nor(conds...) }
-
-// Not negates cond with $not without mutating the caller's map. Passing nil or
-// an empty M{} negates match-all to M{"$not": M{}} (matches nothing).
-func Not(cond M) M { return engine.Not(cond) }
-
 // Compile parses and validates condition once into an immutable, concurrent-safe
 // *Matcher. Like the mongo-go-driver filter parameter, condition accepts any
 // document shape: mongory.M, map[string]any, bson.M, bson.D, a struct, or nil

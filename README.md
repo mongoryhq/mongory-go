@@ -152,7 +152,7 @@ data, _ := json.MarshalIndent(tree, "", "  ")
 
 ## Composing & Extending per Compile
 
-Use `WithOptions` for reusable option presets (no global mutable state), `And`/`Or`/`Nor`/`Not` + `FilterLimit`/`FilterInto`/`FilterSeq` for dynamic queries, and `ErrInvalidOption` vs `ErrInvalidCondition` to separate setup errors from untrusted user filters:
+Use `WithOptions` for reusable option presets (no global mutable state), `mongory-go/q` (`q.And`/`q.Or`/`q.Nor`/`q.Not`) + `FilterLimit`/`FilterInto`/`FilterIter` for dynamic queries, and `ErrInvalidOption` vs `ErrInvalidCondition` to separate setup errors from untrusted user filters:
 
 ```go
 var DomainOptions = mongory.WithOptions(
@@ -173,7 +173,7 @@ var DomainOptions = mongory.WithOptions(
 	}),
 )
 
-cond := mongory.And(
+cond := q.And(
 	mongory.M{"merchant_id": merchantID},
 	mongory.M{"minor_units": mongory.M{"$gte": 100}},
 	mongory.M{"min_price": mongory.M{"$moneyGte": targetMoney}},
